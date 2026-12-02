@@ -58,12 +58,17 @@ def _is_telemetry_fresh(telemetry: NodeTelemetry | None, now: datetime) -> bool:
     return now - received_at <= max_age
 
 
-def _format_online_rows(rows: list[tuple[Server, int]]) -> list[tuple[str, str, int]]:
-    name_counts = Counter((server.flag or "", server.name.casefold()) for server, _ in rows)
+def _format_online_rows(
+    rows: list[tuple[Server, int]],
+    *,
+    label_overrides: dict[int, str] | None = None,
+) -> list[tuple[str, str, int]]:
+    overrides = label_overrides or {}
+    resolved = [(server, overrides.get(server.id, server.name), count) for server, count in rows]
+    name_counts = Counter((server.flag or "", name.casefold()) for server, name, _ in resolved)
     formatted: list[tuple[str, str, int]] = []
-    for server, count in sorted(rows, key=lambda item: (item[0].name.casefold(), item[0].id)):
-        name = server.name
-        if name_counts[(server.flag or "", server.name.casefold())] > 1:
+    for server, name, count in sorted(resolved, key=lambda item: (item[1].casefold(), item[0].id)):
+        if name_counts[(server.flag or "", name.casefold())] > 1:
             name = f"{name} №{server.id}"
         formatted.append((server.flag or "", name, count))
     return formatted
@@ -210,6 +215,9 @@ class AdminService:
                 for route in shared:
                     route_online[route.id] = subscriber_online_emails(raw_by_route.get(str(route.id), []))
                 default_emails = subscriber_online_emails(raw_by_route.get("default", []))
+                published_ordinary = [
+                    route for route in ordinary if (route.transport_policy or {}).get("publish_to_location") is True
+                ]
                 if len(ordinary) == 1:
                     route = ordinary[0]
                     explicit_emails = subscriber_online_emails(raw_by_route.get(str(route.id), []))
@@ -217,6 +225,20 @@ class AdminService:
                         route_online[route.id] = None
                     else:
                         route_online[route.id] = default_emails | explicit_emails
+                elif len(published_ordinary) == 1:
+                    # On an entry that still carries older unpublished preview inbounds alongside
+                    # one published ordinary route, public subscribers are scoped to the published
+                    # route while the older inbounds remain optional preview paths.
+                    published_route = published_ordinary[0]
+                    explicit_emails = subscriber_online_emails(raw_by_route.get(str(published_route.id), []))
+                    if default_emails is None or explicit_emails is None:
+                        route_online[published_route.id] = None
+                    else:
+                        route_online[published_route.id] = default_emails | explicit_emails
+                    for route in ordinary:
+                        if route.id == published_route.id:
+                            continue
+                        route_online[route.id] = set() if default_emails == set() else None
                 else:
                     for route in ordinary:
                         explicit_emails = subscriber_online_emails(raw_by_route.get(str(route.id), []))
@@ -259,6 +281,7 @@ class AdminService:
             ):
                 merge_into[backend.id] = location.id
 
+        label_overrides: dict[int, str] = {}
         for route in active_routes:
             policy = route.transport_policy or {}
             if policy.get("publish_to_location") is not True or is_additional_location(route):
@@ -268,6 +291,9 @@ class AdminService:
             exits = active_exits_by_route[route.id]
             if source is None or source.node_role == "entry" or source.hidden_from_subscription or len(exits) != 1:
                 continue
+            public_label = policy.get("public_label")
+            if isinstance(public_label, str) and public_label.strip():
+                label_overrides[source.id] = public_label.strip()
             exit_server = exits[0]
             if (
                 exit_server.id != source.id
@@ -344,7 +370,7 @@ class AdminService:
             (entry, len(emails) if (emails := direct_online.get(entry.id)) is not None else -1) for entry in entries
         ]
 
-        nodes_online = _format_online_rows(location_rows)
+        nodes_online = _format_online_rows(location_rows, label_overrides=label_overrides)
         entries_online = _format_online_rows(entry_rows)
 
         return AdminStats(

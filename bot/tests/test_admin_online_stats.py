@@ -470,3 +470,114 @@ async def test_admin_stats_handler_renders_entries_and_locations_sections(monkey
     assert len(rendered) == 1
     assert "Онлайн (вход):\n  🇷🇺 Entry: 5" in rendered[0]
     assert "Онлайн по локациям:\n  🇩🇪 Germany: 3\n  🇺🇸 USA: н/д" in rendered[0]
+
+
+async def test_multi_ordinary_preview_routes_and_public_label_override(monkeypatch):
+    await _reset_db()
+    now = datetime(2026, 12, 2, 12, 0, 0)
+    monkeypatch.setattr(admin_service_module.settings, "xhttp_subscription_nodes", {})
+
+    async with async_session_maker() as session:
+        entry = _server(
+            35,
+            name="Russia | Cascade Entry",
+            flag="",
+            host="203.0.113.35",
+            node_role="entry",
+            access_mode="restricted",
+            preview_only=True,
+        )
+        sweden_pub = _server(33, name="Sweden | Stockholm", flag="🇸🇪", host="203.0.113.33")
+        sweden_exit = _server(
+            36,
+            name="Sweden | SE Notes",
+            flag="",
+            host="203.0.113.36",
+            node_role="exit",
+            access_mode="restricted",
+            hidden_from_subscription=True,
+            preview_only=True,
+        )
+        usa_pub = _server(31, name="USA | Vint Hill", flag="🇺🇸", host="203.0.113.31")
+        usa_exit = _server(
+            37,
+            name="USA | New York",
+            flag="",
+            host="203.0.113.37",
+            node_role="both",
+            access_mode="restricted",
+            hidden_from_subscription=True,
+            preview_only=True,
+        )
+        session.add_all([entry, sweden_pub, sweden_exit, usa_pub, usa_exit])
+        await session.flush()
+
+        # Unpublished legacy preview ordinary routes alongside one published ordinary route (6)
+        session.add_all(
+            [
+                CascadeRoute(id=3, label="Sweden old preview", entry_server_id=35, enabled=True, transport_policy={"inbound_tags": ["vless-in"]}),
+                CascadeRoute(id=5, label="USA old preview", entry_server_id=35, enabled=True, transport_policy={"inbound_tags": ["vless-in-us"]}),
+                CascadeRoute(
+                    id=6,
+                    label="Sweden via Russia (Notes)",
+                    entry_server_id=35,
+                    enabled=True,
+                    transport_policy={
+                        "inbound_tags": ["vless-in-notes"],
+                        "subscriber_source_server_id": 33,
+                        "publish_to_location": True,
+                    },
+                ),
+                CascadeRoute(
+                    id=8,
+                    label="USA | New York | Preview",
+                    entry_server_id=35,
+                    enabled=True,
+                    transport_policy={
+                        "inbound_tags": ["vless-in-notes-shared"],
+                        "shared_entry_source_tag": "vless-in-notes",
+                        "subscriber_source_server_id": 31,
+                        "public_label": "USA | New York",
+                        "publish_to_location": True,
+                    },
+                ),
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                CascadeRouteExit(route_id=3, exit_server_id=33, position=0, service_uuid="30000000-0000-4000-8000-000000000003", server_name="se1.test"),
+                CascadeRouteExit(route_id=5, exit_server_id=31, position=0, service_uuid="30000000-0000-4000-8000-000000000005", server_name="us1.test"),
+                CascadeRouteExit(route_id=6, exit_server_id=36, position=0, service_uuid="30000000-0000-4000-8000-000000000006", server_name="se2.test"),
+                CascadeRouteExit(route_id=8, exit_server_id=37, position=0, service_uuid="30000000-0000-4000-8000-000000000008", server_name="us2.test"),
+            ]
+        )
+        session.add_all(
+            [
+                NodeTelemetry(
+                    server_id=35,
+                    sequence=1,
+                    received_at=now - timedelta(seconds=10),
+                    payload={
+                        "online_emails": ["user_1_sub_1", "user_2_sub_2", "user_3_sub_3"],
+                        "online_by_route": {
+                            "default": ["user_1_sub_1", "user_2_sub_2"],
+                            "8": ["user_3_sub_3"],
+                        },
+                    },
+                ),
+                NodeTelemetry(server_id=33, sequence=1, received_at=now - timedelta(seconds=10), payload={"online_emails": ["user_4_sub_4"]}),
+                NodeTelemetry(server_id=36, sequence=1, received_at=now - timedelta(seconds=10), payload={"online_emails": ["cascade_route_6_entry_35"]}),
+                NodeTelemetry(server_id=31, sequence=1, received_at=now - timedelta(seconds=10), payload={"online_emails": []}),
+                NodeTelemetry(server_id=37, sequence=1, received_at=now - timedelta(seconds=10), payload={"online_emails": ["cascade_route_8_entry_35"]}),
+            ]
+        )
+        await session.commit()
+
+    stats = await AdminService.get_stats(now=now)
+
+    assert stats.entries_online == [("", "Russia | Cascade Entry", 3)]
+    assert stats.nodes_online == [
+        ("🇸🇪", "Sweden | Stockholm", 3),
+        ("🇺🇸", "USA | New York", 1),
+    ]
