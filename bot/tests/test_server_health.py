@@ -31,7 +31,7 @@ async def test_pull_health_uses_outbound_control_state_not_public_agent(monkeypa
     telemetry = NodeTelemetry(
         server_id=server.id,
         sequence=5,
-        payload={"online_emails": ["user_1_sub_1"]},
+        payload={"online_emails": ["user_1_sub_1", "cascade_route_5_entry_1"]},
         received_at=now - timedelta(seconds=10),
     )
 

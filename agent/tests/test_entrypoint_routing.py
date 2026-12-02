@@ -79,6 +79,17 @@ def test_lb_probe_rule_precedes_the_private_block(monkeypatch):
     assert cfg["outbounds"][0]["tag"] == "direct"  # default outbound unchanged
 
 
+def test_boot_keeps_blackhole_as_default_for_guarded_cascade():
+    cfg = _legacy_config()
+    deny = {"type": "field", "inboundTag": ["vless-in-notes-shared"],
+            "outboundTag": "block", "ruleTag": "cascade-entry-default-deny"}
+    cfg["routing"]["rules"] = [deny]
+    cfg["outbounds"] = [{"tag": "block", "protocol": "blackhole"}, {"tag": "direct", "protocol": "freedom"}]
+    _entrypoint_fn("ensure_conn_limit_reachable")(cfg)
+    assert cfg["outbounds"][0]["tag"] == "block"
+    assert cfg["routing"]["rules"] == [deny]
+
+
 def test_catch_all_dropped_so_appended_conn_limit_rule_is_reached():
     cfg = _legacy_config()
     cfg["outbounds"] = [{"tag": "warp"}, {"tag": "direct", "protocol": "freedom"}, {"tag": "block"}]

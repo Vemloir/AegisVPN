@@ -7,6 +7,8 @@ class AdminStates(StatesGroup):
     waiting_user_lookup = State()
     waiting_server_allow_user = State()
     waiting_server_revoke_user = State()
+    waiting_server_ipv4_pool = State()
+    confirming_server_ipv4_pool = State()
     waiting_plan_price = State()
     waiting_plan_rub = State()
     waiting_plan_new_days = State()

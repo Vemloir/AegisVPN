@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import signal
+from base64 import b64encode
 from datetime import UTC
 
 from aiogram import Bot, Dispatcher
@@ -143,6 +144,10 @@ def subscription_metadata_headers(sub, profile: str) -> dict[str, str]:
     }
     if settings.subscription_update_interval_hours > 0:
         headers["Profile-Update-Interval"] = str(settings.subscription_update_interval_hours)
+    if notice := settings.subscription_notice.strip():
+        # Varmlen and other compatible clients read Announce as the profile
+        # description. Encode UTF-8 as ASCII for HTTP intermediaries.
+        headers["Announce"] = "base64:" + b64encode(notice.encode("utf-8")).decode("ascii")
     return headers
 
 

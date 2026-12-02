@@ -1,0 +1,12 @@
+html { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
+body { margin: 0; }
+main { margin: 0 auto; max-width: 48rem; padding: 4rem 1.5rem; }
+h1, h2 { line-height: 1.22; }
+h1 { font-size: clamp(2rem, 6vw, 3.35rem); margin: 0.25rem 0 0.7rem; }
+h2 { font-size: 1.45rem; }
+.eyebrow { font-size: 0.8rem; font-weight: 650; letter-spacing: 0.13em; text-transform: uppercase; }
+nav { display: flex; flex-wrap: wrap; gap: 0.45rem 1.5rem; margin-block: 2rem; }
+a { text-underline-offset: 0.18em; }
+article { padding-block: 1rem; border-top: 1px solid color-mix(in srgb, currentColor 23%, transparent); }
+pre { overflow: auto; padding: 1rem; border-radius: 0.45rem; background: color-mix(in srgb, currentColor 8%, transparent); }
+@media (max-width: 32rem) { main { padding-block: 2.25rem; } }

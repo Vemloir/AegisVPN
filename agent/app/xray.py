@@ -11,6 +11,7 @@ import tempfile
 import aiofiles
 from fastapi import HTTPException
 
+from .cascade import alias_principal, is_service_email
 from .config import settings
 
 # Guards read-modify-write cycles on the on-disk Xray config.
@@ -41,7 +42,7 @@ CDN_EMAIL_SUFFIX = "_cdn"
 
 def base_email(email: str) -> str:
     """The subscriber's email behind an inbound-specific one."""
-    return email.removesuffix(CDN_EMAIL_SUFFIX)
+    return alias_principal(email.removesuffix(CDN_EMAIL_SUFFIX))
 
 
 def find_vless_inbound(config: dict, preferred_network: str | None = None) -> dict:
@@ -328,12 +329,12 @@ def _parse_online_users(raw: bytes) -> list[str]:
     return []
 
 
-async def get_online_emails() -> list[str]:
-    """Emails of users with at least one active session right now.
+async def get_online_identities() -> list[str]:
+    """Subscriber online identities from Xray, preserving cascade route aliases.
 
-    Authoritative live state from Xray's online stats (requires
-    `statsUserOnline: true` in policy). Used by the bot to decide, per device,
-    whether it is connected — no traffic-delta guessing.
+    Excludes internal cascade service tunnels (``cascade_route_*``) and strips
+    the ``_cdn`` inbound suffix so direct and CDN sessions of the same client
+    merge, while ``route_<id>_`` aliases stay distinct for per-route accounting.
     """
     try:
         returncode, out, _ = await _run_process(
@@ -349,8 +350,24 @@ async def get_online_emails() -> list[str]:
         return []
     if returncode != 0:
         return []
+    identities: list[str] = []
+    for raw in _parse_online_users(out):
+        cleaned = raw.removesuffix(CDN_EMAIL_SUFFIX)
+        if is_service_email(cleaned):
+            continue
+        identities.append(cleaned)
+    return list(dict.fromkeys(identities))
+
+
+async def get_online_emails() -> list[str]:
+    """Emails of users with at least one active session right now.
+
+    Authoritative live state from Xray's online stats (requires
+    `statsUserOnline: true` in policy). Used by the bot to decide, per device,
+    whether it is connected — no traffic-delta guessing.
+    """
     # Online means the subscriber's device is connected, whichever path it took.
-    return list(dict.fromkeys(base_email(email) for email in _parse_online_users(out)))
+    return list(dict.fromkeys(base_email(email) for email in await get_online_identities()))
 
 
 async def get_online_count() -> int:
@@ -398,6 +415,6 @@ async def query_traffic_stats() -> dict[str, dict[str, int]]:
             if direction not in ("uplink", "downlink"):
                 continue
             value = int(stat.get("value", 0) or 0)
-            rec = by_email.setdefault(email, {"uplink": 0, "downlink": 0})
-            rec[direction] = value
+            rec = by_email.setdefault(alias_principal(email), {"uplink": 0, "downlink": 0})
+            rec[direction] += value
     return by_email

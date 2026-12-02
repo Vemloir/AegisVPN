@@ -1,4 +1,6 @@
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 
@@ -29,6 +31,47 @@ def test_override_set_and_limit_for(monkeypatch, tmp_path):
     # clear → back to default
     connlimit.set_override(1, None)
     assert connlimit._limit_for("user_1_sub_1") == 5
+
+
+async def test_entry_limit_rule_is_before_managed_routes_and_only_for_entry_inbounds(monkeypatch):
+    monkeypatch.setattr(connlimit.settings, "cascade_entry_tags", ("entry-de", "entry-us"))
+    original = {
+        "rules": [{"inboundTag": ["entry-de"], "balancerTag": "frankfurt"}],
+        "balancers": [{"tag": "frankfurt", "selector": ["exit"], "fallbackTag": "block"}],
+    }
+    installed = []
+    calls = []
+    live = []
+
+    async def config():
+        return {"routing": original}
+
+    async def api(args):
+        verb = args[0]
+        calls.append(verb)
+        if verb == "lsrules":
+            return 0, json.dumps({"rules": live})
+        if verb == "rmrules":
+            assert args[-1] == "conn-limit"
+            live[:] = [rule for rule in live if rule.get("ruleTag") != "conn-limit"]
+        else:
+            assert verb == "adrules" and "-append" not in args
+            installed.append(json.loads(Path(args[-1]).read_text())["routing"])
+            live[:] = installed[-1]["rules"]
+        return 0, ""
+
+    monkeypatch.setattr(connlimit, "get_xray_config", config)
+    monkeypatch.setattr(connlimit, "run_xray_api", api)
+    await connlimit._apply_entry_blocks([])
+    await connlimit._apply_entry_blocks(["198.51.100.10", "198.51.100.10"])
+    await connlimit._apply_entry_blocks([])
+    assert calls == ["lsrules", "adrules", "lsrules", "rmrules"]
+    block, *rest = installed[0]["rules"]
+    assert block["source"] == ["198.51.100.10"]
+    assert block["inboundTag"] == ["entry-de", "entry-us"]
+    assert block["outboundTag"] == "block"
+    assert rest == original["rules"] and installed[0]["balancers"] == original["balancers"]
+    assert live == original["rules"]
 
 
 # --- combined xray + Hy2 enforcement -----------------------------------------
@@ -77,6 +120,17 @@ def _patch_enforce(
     monkeypatch.setattr(connlimit.hysteria, "kick", fake_kick)
     monkeypatch.setattr(connlimit, "run_xray_api", fake_run_xray_api)
     return blocked, kicked
+
+
+async def test_shared_route_credential_cannot_double_the_ip_allowance(monkeypatch):
+    primary, alias = "user_1_sub_2_dev_3", "route_8_user_1_sub_2_dev_3"
+    blocked, kicked = _patch_enforce(
+        monkeypatch, xray_users=[primary, alias], hy2_counts={}, limit=2,
+        xray_ips={primary: {"192.0.2.1": 100, "192.0.2.2": 200},
+                  alias: {"192.0.2.2": 250, "192.0.2.3": 300}},
+    )
+    assert await connlimit.enforce_conn_limit_once() == 1
+    assert blocked == [["192.0.2.1"]] and not kicked
 
 
 async def test_hy2_counts_toward_combined_limit(monkeypatch):

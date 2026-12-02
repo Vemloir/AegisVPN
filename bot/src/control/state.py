@@ -10,6 +10,7 @@ from src.models import (
     NodeSnapshot,
     NodeSnapshotPage,
     Server,
+    ServerAccessGrant,
     Subscription,
     SubscriptionServer,
 )
@@ -51,8 +52,8 @@ def _expiry_ms(value: datetime | None, *, lifetime_capable: bool) -> int | None:
 def _item_sort_key(item: dict) -> tuple[str, str, str]:
     if item["kind"] in {"gemini_policy", "gemini_admin_proxy"}:
         return item["kind"], "", ""
-    if item["kind"] == "client":
-        return "client", str(item["email"]), str(item["uuid"])
+    if item["kind"] in {"client", "scoped_client"}:
+        return item["kind"], str(item["email"]), str(item["uuid"])
     if item["kind"] == "conn_limit":
         return "conn_limit", f"{int(item['user_id']):020d}", ""
     return (
@@ -74,60 +75,81 @@ async def build_desired_items(
         raise LookupError(f"server {server_id} does not exist")
     if not server.is_active:
         return []
-    subscriptions = (
-        (
-            await session.execute(
-                select(Subscription)
-                .join(
-                    SubscriptionServer,
-                    SubscriptionServer.subscription_id == Subscription.id,
-                )
-                .options(
-                    selectinload(Subscription.user),
-                    selectinload(Subscription.devices),
-                )
-                .where(
-                    SubscriptionServer.server_id == server_id,
-                    Subscription.is_active == True,  # noqa: E712
-                    Subscription.unexpired_at(current_time),
-                )
-            )
-        )
-        .scalars()
-        .unique()
-        .all()
+    eligible = (
+        select(Subscription)
+        .join(SubscriptionServer, SubscriptionServer.subscription_id == Subscription.id)
+        .options(selectinload(Subscription.user), selectinload(Subscription.devices))
+        .where(Subscription.is_active.is_(True), Subscription.unexpired_at(current_time))
     )
+    subscriptions = (await session.scalars(eligible.where(SubscriptionServer.server_id == server_id))).unique().all()
+    authorized = [(subscription, None) for subscription in subscriptions]
+    if server.node_role == "entry":
+        from src.services.cascade_service import scoped_cascade_source
+
+        scope = await scoped_cascade_source(session, server)
+        if scope:
+            source, _, tag = scope
+            # Entitlement remains on the logical location. Never create a
+            # direct binding on the entry for the inherited subscriber.
+            owner_ids = {subscription.id for subscription in subscriptions}
+            inherited = (await session.scalars(eligible.where(SubscriptionServer.server_id == source.id))).unique().all()
+            authorized.extend((sub, tag) for sub in inherited if sub.id not in owner_ids and not sub.user.is_banned)
 
     lifetime_capable = _supports_lifetime(server)
     items: list[dict] = []
     conn_limits: dict[int, int] = {}
-    for subscription in subscriptions:
+    for subscription, tag in authorized:
         email = f"user_{subscription.user_id}_sub_{subscription.id}"
         expire_ms = _expiry_ms(subscription.expires_at, lifetime_capable=lifetime_capable)
-        items.append(
-            {
-                "kind": "client",
-                "uuid": subscription.client_uuid,
-                "email": email,
-                "expire_ms": expire_ms,
-            }
-        )
-        for device in subscription.devices:
-            if not device.is_active or device.is_suspended:
-                continue
-            items.append(
-                {
-                    "kind": "client",
-                    "uuid": device.uuid,
-                    "email": f"{email}_dev_{device.id}",
-                    "expire_ms": expire_ms,
-                }
-            )
+        common = {"kind": "client", "expire_ms": expire_ms}
+        if tag is not None:
+            common = {"kind": "scoped_client", "expire_ms": expire_ms, "inbound_tags": [tag]}
+        items.append({**common, "uuid": subscription.client_uuid, "email": email})
+        items.extend({**common, "uuid": d.uuid, "email": f"{email}_dev_{d.id}"}
+                     for d in subscription.devices if d.is_active and not d.is_suspended)
         if subscription.user.conn_limit is not None:
             conn_limits[subscription.user_id] = max(
                 0,
                 int(subscription.user.conn_limit),
             )
+
+    if server.node_role == "entry":
+        from src.core.config import settings
+        from src.services.cascade_service import (
+            route_inbound_tag,
+            shared_entry_alias_email,
+            shared_entry_alias_uuid,
+            shared_entry_routes,
+            shared_public_source,
+        )
+
+        shared = await shared_entry_routes(session, server)
+        if shared:
+            permitted = set(await session.scalars(select(ServerAccessGrant.user_id).where(
+                ServerAccessGrant.server_id == server.id,
+            )))
+            for route in shared:
+                authorized_subs = {sub.id: sub for sub in subscriptions if sub.user_id in permitted
+                                   and not sub.user.is_banned and sub.user.tg_id in settings.admin_ids
+                                   and sub.user.tg_id in settings.preview_tg_ids}
+                source = await shared_public_source(session, route)
+                if source:
+                    scoped = await session.scalars(eligible.where(SubscriptionServer.server_id == source.id))
+                    authorized_subs.update((sub.id, sub) for sub in scoped.unique() if not sub.user.is_banned)
+                for sub in authorized_subs.values():
+                    if sub.user.conn_limit is not None:
+                        conn_limits[sub.user_id] = max(0, int(sub.user.conn_limit))
+                    email = f"user_{sub.user_id}_sub_{sub.id}"
+                    identities = [(sub.client_uuid, email), *((d.uuid, f"{email}_dev_{d.id}")
+                        for d in sub.devices if d.is_active and not d.is_suspended)]
+                    tag = route_inbound_tag(route)
+                    for client_uuid, principal in identities:
+                        items.append({
+                            "kind": "scoped_client", "inbound_tags": [tag],
+                            "email": shared_entry_alias_email(route, principal),
+                            "uuid": shared_entry_alias_uuid(route, client_uuid),
+                            "expire_ms": _expiry_ms(sub.expires_at, lifetime_capable=lifetime_capable),
+                        })
 
     items.extend(
         {

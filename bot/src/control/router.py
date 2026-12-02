@@ -3,7 +3,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select, update
+from sqlalchemy import and_, bindparam, select, update
+from sqlalchemy.orm import load_only
 
 from src.control.auth import authenticate_node
 from src.control.certificates import load_cdn_certificate_bundle, load_hy2_certificate_bundle
@@ -17,7 +18,6 @@ from src.control.schemas import (
 )
 from src.control.state import (
     canonical_json,
-    latest_snapshot,
     prune_acknowledged_snapshots,
     publish_snapshot,
 )
@@ -108,6 +108,28 @@ async def get_hy2_certificate(
     }
 
 
+# The primary key of node_snapshots covers the latest-generation lookup.
+# Read only heartbeat fields and the manifest; never load the snapshot pages
+# or the full server row on every idle long-poll tick.
+_LATEST_GENERATION = (
+    select(NodeSnapshot.generation)
+    .where(NodeSnapshot.server_id == Server.id)
+    .order_by(NodeSnapshot.generation.desc())
+    .limit(1)
+    .correlate(Server)
+    .scalar_subquery()
+)
+_SYNC_STATE = (
+    select(Server, NodeSnapshot)
+    .options(
+        load_only(Server.control_mode, Server.control_last_seen_at, Server.control_agent_version,
+                  Server.control_capabilities)
+    )
+    .outerjoin(NodeSnapshot, and_(NodeSnapshot.server_id == Server.id, NodeSnapshot.generation == _LATEST_GENERATION))
+    .where(Server.id == bindparam("node_id"))
+)
+
+
 @router.post("/sync", response_model=SnapshotManifest)
 async def sync_node(
     request: NodeSyncRequest,
@@ -115,12 +137,14 @@ async def sync_node(
 ) -> SnapshotManifest | Response:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + max(0.0, settings.node_control_long_poll_seconds)
+    capabilities = {"features": sorted(set(request.capabilities))}
 
     while True:
         async with async_session_maker() as session:
-            current = await session.get(Server, node.id)
-            if current is None or current.control_mode not in {"observe", "pull"}:
+            row = (await session.execute(_SYNC_STATE, {"node_id": node.id})).one_or_none()
+            if row is None or row[0].control_mode not in {"observe", "pull"}:
                 raise HTTPException(status_code=401, detail="Inactive node")
+            current, snapshot = row
             now = _utcnow()
             heartbeat_due = current.control_last_seen_at is None or (
                 now - current.control_last_seen_at
@@ -128,21 +152,22 @@ async def sync_node(
             )
             if heartbeat_due:
                 current.control_last_seen_at = now
-            if current.control_agent_version != request.agent_version:
+            version_changed = current.control_agent_version != request.agent_version
+            if version_changed:
                 current.control_agent_version = request.agent_version
-            capabilities = {"features": sorted(set(request.capabilities))}
             capabilities_changed = current.control_capabilities != capabilities
             if capabilities_changed:
                 current.control_capabilities = capabilities
 
-            snapshot = await latest_snapshot(session, current.id)
-            if snapshot is None or capabilities_changed:
+            publish = snapshot is None or capabilities_changed
+            if publish:
                 snapshot = await publish_snapshot(
                     session,
                     current.id,
                     page_size=settings.node_control_page_size,
                 )
-            await session.commit()
+            if heartbeat_due or version_changed or publish:
+                await session.commit()
 
         if snapshot.generation > request.applied_generation or request.applied_digest != snapshot.digest:
             return SnapshotManifest(

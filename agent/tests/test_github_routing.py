@@ -3,7 +3,6 @@ import os
 import re
 from pathlib import Path
 
-
 AGENT = Path(__file__).resolve().parents[1]
 
 
@@ -92,4 +91,5 @@ def test_private_guards_precede_github_in_boot_order():
 
 def test_entrypoint_calls_github_exception_after_warp_and_before_private_guards():
     source = (AGENT / "entrypoint.sh").read_text()
-    assert source.index("\nensure_warp(config)\n") < source.index("\nensure_github_direct(config)\n") < source.index("\nensure_private_blocked(config)\n")
+    start = source.index("\nif not entry_mode:\n    ensure_warp(config)\n")
+    assert start < source.index("\n    ensure_github_direct(config)\n", start) < source.index("\n    ensure_private_blocked(config)\n", start)

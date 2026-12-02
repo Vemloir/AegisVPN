@@ -116,6 +116,7 @@ def parse_args() -> argparse.Namespace:
         help="IP/hostname the client connects to (use bare IP, not sslip.io)",
     )
     p.add_argument("--agent-url", help="Defaults to http://<new-host>:8444")
+    p.add_argument("--fresh-only", action="store_true", help="Refuse any existing node state or matching registry row.")
     p.add_argument(
         "--hidden-from-subscription", action="store_true",
         help="Keep the new location hidden until end-to-end verification succeeds.",
@@ -289,10 +290,9 @@ def connect(
             resolved_known_hosts = known_hosts.expanduser()
             if resolved_known_hosts.exists():
                 client.load_host_keys(str(resolved_known_hosts))
-        if expected_fingerprint:
-            client.set_missing_host_key_policy(
-                PinnedHostKeyPolicy(expected_fingerprint)
-            )
+        pinned = PinnedHostKeyPolicy(expected_fingerprint) if expected_fingerprint else None
+        if pinned is not None:
+            client.set_missing_host_key_policy(pinned)
         else:
             client.set_missing_host_key_policy(paramiko.RejectPolicy())
         try:
@@ -307,6 +307,10 @@ def connect(
                 banner_timeout=60,
                 auth_timeout=60,
             )
+            if pinned is not None:
+                # Paramiko only calls a missing-host policy for unknown keys.
+                # A known_hosts entry must not override an explicit pin.
+                pinned.missing_host_key(client, host, client.get_transport().get_remote_server_key())
             client._aegis_username = username  # type: ignore[attr-defined]
             client._aegis_sudo_password = sudo_password  # type: ignore[attr-defined]
             return client
@@ -376,6 +380,30 @@ def get_sftp(client: paramiko.SSHClient) -> paramiko.SFTPClient:
         sftp = client.open_sftp()
         client._aegis_sftp = sftp  # type: ignore[attr-defined]
     return sftp
+
+
+def register_server(client: paramiko.SSHClient, fields: dict[str, str]) -> str:
+    # Never put the agent token in the SSH command, ps output or shell logs.
+    # chmod before writing, including for a non-root SSH user using sudo.
+    sftp = get_sftp(client)
+    path = f"/tmp/.aegis-register-{secrets.token_hex(16)}"
+    with sftp.file(path, "wx") as handle:
+        try:
+            handle.chmod(0o600)
+            handle.write(json.dumps(fields))
+            handle.flush()
+            runner = (
+                "import json, os, runpy, sys; "
+                "os.environ.update(json.load(open(sys.argv[1]))); "
+                "sys.argv = [sys.argv[2]]; runpy.run_path(sys.argv[0], run_name='__main__')"
+            )
+            command = f"python3 -c {shell_quote(runner)} {shell_quote(path)} {shell_quote(REMOTE_REGISTER_SCRIPT)}"
+            code, out, _err = exec_command(client, command, timeout=300)
+            if code != 0:
+                raise SystemExit(f"registration failed (exit {code}); sensitive subprocess output omitted")
+            return out
+        finally:
+            sftp.remove(path)
 
 
 def ensure_remote_dir(sftp: paramiko.SFTPClient, remote_dir: str) -> None:
@@ -474,8 +502,16 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
     exit 0
 fi
 export DEBIAN_FRONTEND=noninteractive
+# Do not kill unattended-upgrades or delete locks on newly booted images.
+if command -v fuser >/dev/null 2>&1; then
+    end=$(( $(date +%s) + 240 ))
+    while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do
+        [ "$(date +%s)" -lt "$end" ] || { echo 'package manager busy' >&2; exit 1; }
+        sleep 3
+    done
+fi
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl gpg >/dev/null
+apt-get -o DPkg::Lock::Timeout=180 install -y -qq ca-certificates curl gpg >/dev/null
 . /etc/os-release
 SUITE=${UBUNTU_CODENAME:-$VERSION_CODENAME}
 case "$ID:$SUITE" in
@@ -502,7 +538,7 @@ Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends \
+apt-get -o DPkg::Lock::Timeout=180 install -y -qq --no-install-recommends \
     "docker-ce=5:29.7.1-1~$DIST_SUFFIX" \
     "docker-ce-cli=5:29.7.1-1~$DIST_SUFFIX" \
     "containerd.io=2.2.6-1~$DIST_SUFFIX" \
@@ -620,7 +656,10 @@ EOF
 rm -f /root/aegis/deploy/vps/data/vpn/client_map.json
 rm -f /root/aegis/deploy/vps/data/vpn/xray-config.json
 cd /root/aegis/deploy/vps
-docker compose up -d --build xray agent 2>&1 | tail -3
+(umask 077; docker compose up -d --build xray agent > /root/aegis/vpn-bringup.log 2>&1) || {{
+    echo 'Node startup failed; inspect protected vpn-bringup.log on the node' >&2
+    exit 1
+}}
 # Entrypoint generates agent.env on first run; wait until it exists.
 for i in $(seq 1 30); do
     [ -f /root/aegis/deploy/vps/data/vpn/agent.env ] && break
@@ -886,6 +925,16 @@ def main() -> int:
     main_client: paramiko.SSHClient | None = None
     server_id: int | None = None
     try:
+        if args.fresh_only:
+            run_or_die(
+                new_client,
+                "set -eu; cd /; for p in root/aegis/deploy/vps/vpn.env "
+                "root/aegis/deploy/vps/docker-compose.yml root/aegis/deploy/vps/data/vpn/agent.env "
+                "root/aegis/deploy/vps/data/vpn/xray-config.json root/aegis/deploy/vps/data/control/node; do "
+                "if [ -e \"$p\" ] || [ -L \"$p\" ]; then echo 'existing node state' >&2; exit 1; fi; done; "
+                "test -z \"$(ss -H -lnt 'sport = :443')\"",
+                "fresh-only guard",
+            )
         print("[2/6] installing docker + tuning host network (BBR/fq/PMTU)…")
         write_remote_script(
             new_client, "/root/aegis/install_docker.sh", DOCKER_BOOTSTRAP
@@ -941,8 +990,6 @@ def main() -> int:
         )
 
         print("[4/6] starting vpn container, waiting for Reality keys…")
-        write_remote_script(new_client, REMOTE_SETUP_SCRIPT, build_setup_script(args))
-        run_or_die(new_client, f"sh {REMOTE_SETUP_SCRIPT}", "vpn bring-up", timeout=600)
         write_remote_script(
             new_client,
             "/root/aegis/control-agent-firewall.sh",
@@ -957,6 +1004,8 @@ def main() -> int:
             "sh /root/aegis/control-agent-firewall.sh",
             "restrict observe-mode Agent API",
         )
+        write_remote_script(new_client, REMOTE_SETUP_SCRIPT, build_setup_script(args))
+        run_or_die(new_client, f"sh {REMOTE_SETUP_SCRIPT}", "vpn bring-up", timeout=600)
 
         out = run_or_die(
             new_client,
@@ -970,7 +1019,7 @@ def main() -> int:
         agent_token = remote_env.get("AGENT_TOKEN")
         if not agent_token:
             raise SystemExit("agent.env missing AGENT_TOKEN")
-        print(f"     keys ok (pbk={public_key[:8]}… sid={short_id})")
+        print("     node identity present")
 
         if not args.no_warp:
             print("     registering a per-location WARP account…")
@@ -987,30 +1036,29 @@ def main() -> int:
             sudo_password=main_sudo_password,
         )
         upload_file(main_client, MAIN_REGISTER_SCRIPT, REMOTE_REGISTER_SCRIPT)
-        # All env values shell-quoted so emoji flags / spaces in names work
-        # unchanged in the DB (no json.dumps escapes).
-        register_command = (
-            f"SERVER_NAME={shell_quote(server_name)} "
-            f"SERVER_FLAG={shell_quote(server_flag)} "
-            f"SERVER_HOST={shell_quote(args.server_domain)} "
-            f"SERVER_PORT={shell_quote(args.xhttp_port)} "
-            f"TCP_PORT={shell_quote(args.tcp_port)} "
-            f"PUBLIC_KEY={shell_quote(public_key)} "
-            f"SHORT_ID={shell_quote(short_id)} "
-            f"AGENT_URL={shell_quote(agent_url)} "
-            f"AGENT_TOKEN={shell_quote(agent_token)} "
-            f"SUBSCRIPTION_GROUP={shell_quote(args.subscription_group)} "
-            f"ACCESS_MODE={shell_quote(args.access_mode)} "
-            f"COUNTRY_CODE={shell_quote(args.country_code or '')} "
-            f"DISPLAY_ORDER={shell_quote(str(args.display_order))} "
-            f"HIDDEN_FROM_SUBSCRIPTION={int(args.hidden_from_subscription)} "
-            "CONTROL_MODE=observe "
-            f"CONTROL_TOKEN_HASH={shell_quote(credentials.token_hash)} "
-            "CONTROL_CERT_FINGERPRINT="
-            f"{shell_quote(credentials.cert_fingerprint)} "
-            f"python3 {REMOTE_REGISTER_SCRIPT}"
+        out = register_server(
+            main_client,
+            {
+                "SERVER_NAME": server_name,
+                "SERVER_FLAG": server_flag,
+                "REQUIRE_NEW_SERVER": str(int(args.fresh_only)),
+                "SERVER_HOST": args.server_domain,
+                "SERVER_PORT": args.xhttp_port,
+                "TCP_PORT": args.tcp_port,
+                "PUBLIC_KEY": public_key,
+                "SHORT_ID": short_id,
+                "AGENT_URL": agent_url,
+                "AGENT_TOKEN": agent_token,
+                "SUBSCRIPTION_GROUP": args.subscription_group,
+                "ACCESS_MODE": args.access_mode,
+                "COUNTRY_CODE": args.country_code or "",
+                "DISPLAY_ORDER": str(args.display_order),
+                "HIDDEN_FROM_SUBSCRIPTION": str(int(args.hidden_from_subscription)),
+                "CONTROL_MODE": "observe",
+                "CONTROL_TOKEN_HASH": credentials.token_hash,
+                "CONTROL_CERT_FINGERPRINT": credentials.cert_fingerprint,
+            },
         )
-        out = run_or_die(main_client, register_command, "register", timeout=300)
         print("     " + out.strip().splitlines()[-1])
         # `registered server_id=8, synced=N, total=M` — pull the id out.
         for line in out.splitlines():

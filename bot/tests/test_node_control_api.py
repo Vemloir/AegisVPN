@@ -3,10 +3,11 @@ from datetime import UTC, datetime, timedelta
 
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from src.api.main import app
 from src.control import router as control_router
+from src.control.schemas import NodeSyncRequest
 from src.control.state import publish_snapshot
 from src.core.config import settings
 from src.core.database import async_session_maker, engine
@@ -213,6 +214,28 @@ async def test_sync_throttles_last_seen_heartbeat_writes(monkeypatch):
     async with async_session_maker() as session:
         node = await session.get(Server, node_id)
         assert node.control_last_seen_at == first_seen
+
+
+async def test_current_sync_tick_reads_one_manifest_without_writes(monkeypatch):
+    node_id, _ = await _seed_control_node()
+    _configure_control(monkeypatch)
+    monkeypatch.setitem(settings.__dict__, "node_control_heartbeat_seconds", 30.0)
+    initial = NodeSyncRequest(applied_generation=0, agent_version="test-agent", capabilities=["v1"])
+    node = Server(id=node_id)  # authentication is covered by the HTTP tests above
+    manifest = await control_router.sync_node(initial, node)
+    current = initial.model_copy(update={"applied_generation": manifest.generation, "applied_digest": manifest.digest})
+    statements = []
+
+    def record(_conn, _cursor, statement, _params, _context, _many):
+        statements.append(statement.lstrip().split()[0].upper())
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        response = await control_router.sync_node(current, node)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    assert response.status_code == 204
+    assert statements == ["SELECT"]
 
 
 async def test_pages_ack_and_telemetry_are_node_scoped_and_monotonic(monkeypatch):

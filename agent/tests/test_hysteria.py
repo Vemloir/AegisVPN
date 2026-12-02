@@ -149,6 +149,7 @@ async def test_online_emails_endpoint_unions_and_dedups(monkeypatch):
     assert set(result["emails"]) == {"user_1_sub_1", "user_2_sub_5_dev_3", "user_9_sub_9"}
     # No duplicates.
     assert len(result["emails"]) == 3
+    assert await main.online() == {"online": 3}
 
 
 def test_hy2_auth_endpoint_returns_authenticate_shape():

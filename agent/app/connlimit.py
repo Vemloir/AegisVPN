@@ -12,12 +12,14 @@ import os
 import tempfile
 
 from . import hysteria
+from .cascade import alias_principal
 from .config import settings
-from .xray import api_server, normalize_online_name, run_xray_api
+from .xray import api_server, config_lock, get_xray_config, normalize_online_name, run_xray_api
 
 # Whether any IPs were blocked in the previous cycle. Used to avoid
 # calling sib (which reads stdin and spams errors) when there's nothing to do.
 _prev_had_excess: bool = False
+_entry_blocks_synced = False
 
 # Per-user simultaneous-IP overrides, keyed by the bot's user id (the same id
 # embedded in the Xray email `user_<id>_sub_...`). Value semantics: 0 = unlimited,
@@ -233,6 +235,44 @@ def _is_shared_source(ip: str, edges: set[str]) -> bool:
         return False
 
 
+async def _apply_entry_blocks(excess: list[str]) -> None:
+    # `sib` appends a rule, unreachable behind the entry's catch-all routes.
+    # Replace only the live router from the authoritative file, with the
+    # transient block first and restricted to subscriber inbounds.
+    async with config_lock:
+        if not excess:
+            # Startup and a cleared limit must not replace the whole router:
+            # live-added routes may coexist with the persisted configuration.
+            code, payload = await run_xray_api(["lsrules", f"--server={api_server()}"])
+            try:
+                rules = json.loads(payload)["rules"] if code == 0 else None
+                if not isinstance(rules, list):
+                    raise ValueError
+                active = any(rule.get("ruleTag") == "conn-limit" for rule in rules)
+            except (ValueError, KeyError, AttributeError, TypeError):
+                raise StatsQueryError("could not enumerate live cascade limit rules") from None
+            if active:
+                code, _ = await run_xray_api(["rmrules", f"--server={api_server()}", "conn-limit"])
+                if code != 0:
+                    raise StatsQueryError("could not clear live cascade limit rule")
+            return
+        config = await get_xray_config()
+        routing = config["routing"]
+        rules = [rule for rule in routing["rules"] if rule.get("ruleTag") != "conn-limit"]
+        source = sorted({str(ipaddress.ip_address(ip)) for ip in excess})
+        rules.insert(0, {"type": "field", "ruleTag": "conn-limit", "outboundTag": "block",
+                         "inboundTag": list(settings.cascade_limit_tags), "source": source})
+        fd, path = tempfile.mkstemp(prefix=".entry-conn-limit-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump({"routing": {**routing, "rules": rules}}, f)
+            code, _ = await run_xray_api(["adrules", f"--server={api_server()}", path])
+            if code != 0:
+                raise StatsQueryError("cascade entry limit rule update failed")
+        finally:
+            os.unlink(path)
+
+
 async def enforce_conn_limit_once() -> int:
     """Block source IPs that exceed the per-subscription limit, across BOTH
     xray (VLESS) and Hysteria2.
@@ -251,15 +291,16 @@ async def enforce_conn_limit_once() -> int:
 
     Returns the count of blocked xray IPs.
     """
-    global _prev_had_excess
+    global _entry_blocks_synced, _prev_had_excess
     # Hy2 live-session counts for this cycle (empty when Hy2 is disabled, so on a
     # node without Hysteria2 this is byte-identical to the xray-only behavior).
     hy2_counts = await hysteria.online_counts()
     # Consider every user seen on either protocol (a Hy2-only user with no xray
     # session still counts toward — and can exceed — the limit).
-    emails = set(await online_users()) | set(hy2_counts)
+    live_emails = set(await online_users()) | set(hy2_counts)
+    emails = {alias_principal(email) for email in live_emails}
     limits = {email: _limit_for(email) for email in emails}
-    limited_emails = [email for email in emails if limits[email] > 0]
+    limited_emails = [email for email in live_emails if limits[alias_principal(email)] > 0]
     semaphore = asyncio.Semaphore(max(1, settings.conn_limit_ip_concurrency))
 
     async def query_ips(email: str) -> tuple[str, dict[str, int]]:
@@ -275,9 +316,13 @@ async def enforce_conn_limit_once() -> int:
     # Behind the REALITY SNI split every CDN user arrives from loopback, and a
     # block on loopback would cut the whole CDN path, so loopback never counts.
     edges = cdn_peer_ips()
-    ips_by_email = {
-        email: {ip: seen for ip, seen in ips.items() if not _is_shared_source(ip, edges)} for email, ips in ip_results
-    }
+    ips_by_email: dict[str, dict[str, int]] = {}
+    for email, ips in ip_results:
+        combined_ips = ips_by_email.setdefault(alias_principal(email), {})
+        for ip, seen in ips.items():
+            if not _is_shared_source(ip, edges):
+                normalized = _normalize_ip(ip)
+                combined_ips[normalized] = max(seen, combined_ips.get(normalized, 0))
 
     excess: list[str] = []
     hy2_kick: list[str] = []
@@ -307,6 +352,13 @@ async def enforce_conn_limit_once() -> int:
     if hy2_kick:
         await hysteria.kick(hy2_kick)
 
+    if settings.cascade_limit_tags:
+        if excess or _prev_had_excess or not _entry_blocks_synced:
+            await _apply_entry_blocks(excess)
+            _entry_blocks_synced = True
+        _prev_had_excess = bool(excess)
+        return len(excess)
+
     # Skip sib entirely when nothing was blocked and nothing needs clearing —
     # calling sib with no IPs causes xray to read from stdin and log errors.
     if not excess and not _prev_had_excess:
@@ -318,7 +370,7 @@ async def enforce_conn_limit_once() -> int:
     if rc != 0:
         print(f"sib failed: {out.strip()}")
     elif excess:
-        print(f"conn-limit: blocked {len(excess)} excess IP(s): {excess}")
+        print(f"conn-limit: blocked {len(excess)} excess IP(s)")
 
     _prev_had_excess = bool(excess)
     return len(excess)

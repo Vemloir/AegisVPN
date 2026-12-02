@@ -278,16 +278,32 @@ def build_inbound(port: int, transport: str, tag: str) -> dict:
     return inbound
 
 
-primary_port = int(os.environ["XRAY_PORT"])
-new_inbounds = [build_inbound(primary_port, network, "vless-in")]
-if tcp_port:
-    tcp_port_int = int(tcp_port)
-    if tcp_port_int > 0 and tcp_port_int != primary_port:
-        new_inbounds.append(build_inbound(tcp_port_int, "tcp", "vless-in-tcp"))
-if grpc_port:
-    grpc_port_int = int(grpc_port)
-    if grpc_port_int > 0:
-        new_inbounds.append(build_inbound(grpc_port_int, "grpc", "vless-in-grpc"))
+cascade_tags = json.loads(os.environ.get("CASCADE_ENTRY_TAGS") or "[]")
+if not isinstance(cascade_tags, list):
+    raise ValueError("CASCADE_ENTRY_TAGS must be a JSON array")
+direct_cascade = (os.environ.get("CASCADE_DIRECT_ENTRY") or "").strip().lower() in {"1", "true", "yes", "on", "y", "t"}
+if cascade_tags and direct_cascade:
+    raise ValueError("select either SNI frontend or native cascade entry")
+entry_mode = bool(cascade_tags or direct_cascade)
+if direct_cascade:
+    from app.cascade import direct_entry_inbounds
+
+    new_inbounds = direct_entry_inbounds(config)
+elif cascade_tags:
+    from app.cascade import entry_inbounds
+
+    new_inbounds = entry_inbounds(config, cascade_tags, json.loads(os.environ.get("CASCADE_SHARED_INBOUNDS") or "{}"))
+else:
+    primary_port = int(os.environ["XRAY_PORT"])
+    new_inbounds = [build_inbound(primary_port, network, "vless-in")]
+    if tcp_port:
+        tcp_port_int = int(tcp_port)
+        if tcp_port_int > 0 and tcp_port_int != primary_port:
+            new_inbounds.append(build_inbound(tcp_port_int, "tcp", "vless-in-tcp"))
+    if grpc_port:
+        grpc_port_int = int(grpc_port)
+        if grpc_port_int > 0:
+            new_inbounds.append(build_inbound(grpc_port_int, "grpc", "vless-in-grpc"))
 
 
 # How XHTTP must look to pass a Russian CDN (CDNvideo behind Beget/Timeweb).
@@ -368,7 +384,7 @@ def build_cdn_inbound(port: int) -> dict | None:
 
 
 cdn_port = (os.environ.get("XRAY_CDN_PORT") or "").strip()
-if cdn_port and int(cdn_port) > 0:
+if not entry_mode and cdn_port and int(cdn_port) > 0:
     cdn_inbound = build_cdn_inbound(int(cdn_port))
     if cdn_inbound is not None:
         new_inbounds.append(cdn_inbound)
@@ -738,6 +754,12 @@ def ensure_conn_limit_reachable(cfg: dict) -> None:
         )
     ]
     outbounds = cfg.setdefault("outbounds", [])
+    # A guarded cascade entry can explicitly choose a blackhole default.
+    # Normalizing that to direct would reopen implicit ingress egress on boot.
+    if (outbounds and outbounds[0].get("tag") == "block" and outbounds[0].get("protocol") == "blackhole"
+            and any(rule.get("ruleTag") == "cascade-entry-default-deny" and rule.get("outboundTag") == "block"
+                    for rule in rules)):
+        return
     direct = [o for o in outbounds if o.get("tag") == "direct"]
     outbounds[:] = direct + [o for o in outbounds if o.get("tag") != "direct"]
 
@@ -787,23 +809,28 @@ def ensure_cdn_sni_split(cfg: dict) -> None:
     rules.insert(api_idx + 2, {"type": "field", "inboundTag": ["reality-split"], "outboundTag": "direct"})
 
 
-ensure_warp(config)
-ensure_github_direct(config)
-ensure_gemini_resolver(config)
-ensure_microsoft_warp_ipv4(config)
-ensure_private_blocked(config)
-ensure_lb_probe(config)
-ensure_conn_limit_reachable(config)
-ensure_cdn_sni_split(config)
+if not entry_mode:
+    ensure_warp(config)
+    ensure_github_direct(config)
+    ensure_gemini_resolver(config)
+    ensure_microsoft_warp_ipv4(config)
+    ensure_private_blocked(config)
+    ensure_lb_probe(config)
+    ensure_conn_limit_reachable(config)
+    ensure_cdn_sni_split(config)
 
-# Explicit admin policy overrides legacy env only after a successful apply.
-# With no policy file, existing WARP/DNS/custom relay routing is untouched.
-from app.gemini_policy import apply_policy, load_policy
-apply_policy(config, load_policy())
-from app.gemini_admin_proxy import apply as apply_admin_proxy, load_selection
-apply_admin_proxy(config, *load_selection())
-from app.personal_ai import apply as apply_personal_ai, load_profile as load_personal_ai_profile
-apply_personal_ai(config, load_personal_ai_profile())
+    # Explicit admin policy overrides legacy env only after a successful apply.
+    from app.gemini_policy import apply_policy, load_policy
+    apply_policy(config, load_policy())
+    from app.gemini_admin_proxy import apply as apply_admin_proxy, load_selection
+    apply_admin_proxy(config, *load_selection())
+    from app.personal_ai import apply as apply_personal_ai, load_profile as load_personal_ai_profile
+    apply_personal_ai(config, load_personal_ai_profile())
+else:
+    # Keep the entry fail-closed. Legacy node-wide direct/WARP/Gemini rules
+    # must not be inserted ahead of its managed route or its deny marker.
+    ensure_private_blocked(config)
+    ensure_conn_limit_reachable(config)
 
 config_directory = os.path.dirname(config_path) or "."
 descriptor, temporary_path = tempfile.mkstemp(prefix=".config-", dir=config_directory)

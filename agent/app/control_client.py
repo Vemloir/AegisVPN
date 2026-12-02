@@ -14,6 +14,7 @@ from .control_models import (
     AppliedState,
     DesiredCascadeService,
     DesiredClient,
+    DesiredScopedClient,
     DesiredSnapshot,
     SnapshotManifest,
     SnapshotPage,
@@ -129,6 +130,8 @@ class ControlClient:
             # "cdn-v1" tells the bot this node really serves the CDN origin
             # inbound, so it never advertises a CDN path to a node without one.
             capabilities=["cascade-v2", "lifetime-v1", *(["cdn-v1"] if settings.xray_cdn_port else []),
+                          *(["multi-cascade-entry-v1", "scoped-cascade-clients-v1"] if settings.cascade_entry_tags else []),
+                          *(["shared-cascade-users-v1", "multi-exit-shared-users-v1"] if settings.cascade_shared_inbounds else []),
                           *gemini_capabilities(settings.xray_config_path),
                           *(["gemini-admin-proxy-v1", "gemini-admin-proxy-ip-v1"] if admin_proxy_available() else [])],
         )
@@ -283,7 +286,7 @@ class ControlClient:
             if actual_page_digest != page.page_digest:
                 raise ControlProtocolError("snapshot page digest mismatch")
             for item in page.items:
-                if isinstance(item, (DesiredClient, DesiredCascadeService)):
+                if isinstance(item, (DesiredClient, DesiredScopedClient, DesiredCascadeService)):
                     if item.uuid in seen_client_uuids:
                         raise ControlProtocolError("duplicate client UUID")
                     seen_client_uuids.add(item.uuid)

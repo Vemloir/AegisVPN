@@ -8,9 +8,10 @@ from dataclasses import asdict, dataclass
 from typing import Literal
 
 from . import hysteria, subscription_ips
+from .cascade import alias_route_id
 from .config import settings
 from .control_client import ControlClient
-from .control_models import DesiredSnapshot
+from .control_models import DesiredCascadeRoute, DesiredSnapshot
 from .reconcile import (
     ReconcileResult,
     load_applied_state,
@@ -18,10 +19,13 @@ from .reconcile import (
     reconcile_snapshot,
 )
 from .xray import (
+    base_email,
     build_subscription_query,
     find_vless_inbound,
-    get_online_emails,
+    get_online_identities,
+    get_transport_type,
     get_xray_config,
+    list_vless_inbounds,
     query_traffic_stats,
 )
 
@@ -100,6 +104,7 @@ async def _subscription_templates() -> list[dict]:
         settings.fast_host_ip,
         settings.xray_port,
         settings.xray_tcp_port,
+        settings.cascade_entry_tags,
     )
     if config_mtime is not None and cache_key == _subscription_template_cache_key:
         return _subscription_template_cache
@@ -124,6 +129,27 @@ async def _subscription_templates() -> list[dict]:
                 "query": [[key, value] for key, value in build_subscription_query(inbound)],
             }
         )
+    if settings.cascade_entry_tags:
+        for inbound in list_vless_inbounds(config):
+            tag = inbound.get("tag")
+            stream = inbound.get("streamSettings", {})
+            if (
+                tag not in settings.cascade_entry_tags
+                or inbound.get("listen") not in {"127.0.0.1", "::1"}
+                or get_transport_type(inbound) != "xhttp"
+                or stream.get("security") != "reality"
+                or stream.get("sockopt", {}).get("acceptProxyProtocol") is not True
+            ):
+                continue
+            templates.append(
+                {
+                    "profile": "cascade",
+                    "inbound_tag": tag,
+                    "host": settings.host_ip,
+                    "port": 443,
+                    "query": [list(pair) for pair in build_subscription_query(inbound)],
+                }
+            )
     if config_mtime is not None:
         _subscription_template_cache_key = cache_key
         _subscription_template_cache = templates
@@ -131,24 +157,38 @@ async def _subscription_templates() -> list[dict]:
 
 
 async def _build_telemetry(result: ReconcileResult | None) -> dict:
-    online_xray, online_hy2, stats, hy2_stats, ip_sample = await asyncio.gather(
-        get_online_emails(),
+    online_xray_raw, online_hy2, stats, hy2_stats, ip_sample = await asyncio.gather(
+        get_online_identities(),
         hysteria.online(),
         query_traffic_stats(),
         hysteria.traffic(),
         subscription_ips.sample(),
     )
-    online = set(online_xray)
+    online = {base_email(email) for email in online_xray_raw}
     online.update(online_hy2)
     for email, counters in hy2_stats.items():
         bucket = stats.setdefault(email, {"uplink": 0, "downlink": 0})
         bucket["uplink"] += int(counters.get("uplink", 0) or 0)
         bucket["downlink"] += int(counters.get("downlink", 0) or 0)
     state = load_applied_state()
+    has_cascade_routes = (
+        bool(settings.cascade_limit_tags)
+        or any(isinstance(item, DesiredCascadeRoute) for item in state.items)
+        or any(alias_route_id(email) is not None for email in online_xray_raw)
+    )
+    online_by_route: dict[str, list[str]] | None = None
+    if has_cascade_routes:
+        grouped: dict[str, set[str]] = {}
+        for email in online_xray_raw:
+            route_id = alias_route_id(email)
+            key = str(route_id) if route_id is not None else "default"
+            grouped.setdefault(key, set()).add(base_email(email))
+        online_by_route = {key: sorted(values) for key, values in sorted(grouped.items())}
     return {
         "applied_generation": state.generation,
         "applied_digest": state.digest,
         "online_emails": sorted(online),
+        **({"online_by_route": online_by_route} if online_by_route is not None else {}),
         **({"subscription_ips_v1": ip_sample} if ip_sample is not None else {}),
         "stats": stats,
         "subscription_templates": await _subscription_templates(),

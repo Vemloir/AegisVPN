@@ -19,7 +19,7 @@ import os
 import sqlite3
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 DB_PATH = Path(os.environ.get("BOT_DB_PATH", "/root/aegis/deploy/vps/data/bot/aegis.db"))
@@ -52,13 +52,14 @@ def add_client(agent_url: str, agent_token: str, client_uuid: str, email: str) -
             data = json.loads(response.read().decode("utf-8"))
             return bool(data.get("added") or data.get("status") == "ok")
     except urllib.error.URLError as exc:
-        print(f"Failed to sync {client_uuid}: {exc}")
+        print(f"Failed to sync client: {type(exc).__name__}")
         return False
 
 
 def main() -> None:
     server_name = env("SERVER_NAME")
-    server_flag = env("SERVER_FLAG")
+    # An empty flag is valid, for example on an internal entry node.
+    server_flag = env_optional("SERVER_FLAG")
     server_host = env("SERVER_HOST")
     server_port = int(env("SERVER_PORT"))
     public_key = env("PUBLIC_KEY")
@@ -87,6 +88,12 @@ def main() -> None:
 
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
+    if env_optional("REQUIRE_NEW_SERVER", "0") == "1":
+        conn.execute("BEGIN IMMEDIATE")
+        if cur.execute("SELECT 1 FROM servers WHERE host = ? COLLATE NOCASE OR agent_url = ?",
+                       (server_host, agent_url)).fetchone():
+            conn.close()
+            raise SystemExit("guarded registration refuses an existing host or agent URL")
 
     cur.execute(
         """
@@ -101,7 +108,7 @@ def main() -> None:
     )
     row = cur.fetchone()
     if row is None:
-        created_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ")
+        created_at = datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" ")
         cur.execute(
             """
             INSERT INTO servers (
@@ -173,14 +180,16 @@ def main() -> None:
             ),
         )
 
-    cur.execute(
-        """
-        SELECT id, user_id, client_uuid
-        FROM subscriptions
-        WHERE is_active = 1
-        """
-    )
-    subscriptions = cur.fetchall()
+    subscription_query = "SELECT id, user_id, client_uuid FROM subscriptions WHERE is_active = 1"
+    if access_mode == "restricted":
+        # A hidden location still accepts any provisioned UUID. Restriction
+        # must govern the legacy push itself, not only subscription rendering.
+        subscriptions = cur.execute(
+            subscription_query + " AND user_id IN (SELECT user_id FROM server_access_grants WHERE server_id = ?)",
+            (server_id,),
+        ).fetchall()
+    else:
+        subscriptions = cur.execute(subscription_query).fetchall()
 
     synced = 0
     for subscription_id, user_id, client_uuid in subscriptions:
@@ -203,7 +212,7 @@ def main() -> None:
         ).fetchall():
             if push_enabled:
                 add_client(agent_url, agent_token, dev_uuid, f"{email}_dev_{dev_id}")
-        created_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ")
+        created_at = datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" ")
         cur.execute(
             """
             INSERT INTO subscription_servers (subscription_id, server_id, is_synced, created_at)

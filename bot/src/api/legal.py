@@ -9,8 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response
 
-from src.core.terms import TERMS_VERSION
-from src.handlers.user.terms import load_privacy_text, load_tos_text
+from src.core.terms import TERMS_VERSION, load_privacy_text, load_tos_text
 
 router = APIRouter()
 

@@ -111,6 +111,133 @@ docker compose --profile local-exit up -d --build xray agent
 
 ## Adding More VPN Servers
 
+### Guarded XHTTP onboarding
+
+For a **purchased VPS → shared entry → fixed exit → owner’s ordinary Happ Preview**, use [onboard_cascade.py](onboard_cascade.py); [single-command instructions and safety checks](../../docs/fixed-exit-paths.md). It wraps hidden onboarding, not direct Preview publication.
+
+Use [onboard_location.py](onboard_location.py) for a purchased VPS with root
+SSH key access and a separately verified host fingerprint. With `--auto-site`,
+the command creates or reuses a DNS-only IPv4 record and installs a local
+Caddy site with a trusted Let's Encrypt certificate before provisioning the
+VPN. Public TCP/80 and TCP/443 must be reachable; the command does not replace
+an existing web server or change the provider's firewall. Start with a
+read-only preflight by omitting `--apply`.
+
+For automatic DNS creation, add the following to the **Git-ignored project
+`.env`**, mode `0600` (or use `--cloudflare-env` with another protected file).
+Use a token restricted to **DNS Edit for only this zone**. The command never
+sends the token to the VPS; it uses the zone ID directly and does not require
+Zone Read.
+
+```dotenv
+CLOUDFLARE_API_TOKEN=replace-me
+CLOUDFLARE_ZONE_ID=replace-me
+CLOUDFLARE_ZONE_NAME=example.com
+```
+
+Use a new subdomain (not the zone apex or an existing proxied, CNAME or
+multi-address name). The command creates only one exact DNS-only A record;
+there is no update or delete operation. If the record already exists and
+matches, it is reused. If setup stops after creating DNS, the matching record
+is intentionally left for the next run.
+
+```bash
+uv run --no-project --with paramiko python -m deploy.vps.onboard_location \
+  --main-host "$CONTROL_IP" --new-host "$NODE_IP" \
+  --main-key-file "$OPS_KEY" --new-key-file "$OPS_KEY" \
+  --new-host-fingerprint "$VERIFIED_NODE_FINGERPRINT" \
+  --control-url "$CONTROL_HTTPS_URL" --control-ca-dir "$CONTROL_CA_DIR" \
+  --name 'Japan | Tokyo' --country-code JP \
+  --host "$NODE_HOSTNAME" --auto-site --owner-preview
+```
+
+Add `--apply` for real onboarding. In automatic mode Caddy serves the site
+on loopback `18443`, handles ACME HTTP-01 and redirects public HTTP to HTTPS.
+The command checks TLS 1.3/h2, HSTS, the articles, robots.txt and sitemap over
+public 443 after Xray is installed. Caddy renews certificates independently
+of Xray and the bot. If managing the site separately, omit `--auto-site` and
+pass `--sni` and `--cover` explicitly; the same guarded VPN stages apply.
+
+The wrapper pins the agent and node Compose
+to `--agent-ref` (default: the current `HEAD` commit), takes the guarded
+fresh-node path in `add_server.py`, and registers an **empty, restricted,
+hidden** XHTTP/443 node. It keeps alternate transports, WARP and MTProxy off,
+verifies the node's existing registry identity, promotes to pull, waits for a
+fresh exact generation/digest ACK and checks ordinary HTTPS through public
+443. The agent listener must be loopback-only after promotion.
+
+- Without `--owner-preview`, the node stays hidden. With it, only the
+  configured owner's existing subscription is enrolled, and the location
+  is shown in that normal subscription only after another exact ACK and a
+  rendering comparison. Specify `--owner-subscription-id` if the owner has
+  multiple active subscriptions. No standalone client file is generated.
+- If a run stops **after registering** the node, rerun with the same inputs
+  plus `--resume-server-id ID`. The command checks the saved Reality and
+  control identities and does not rerun bootstrap. If the VPS has state but is
+  not registered, stop and recover the partial install without regenerating
+  credentials; this case is intentionally not adopted automatically.
+- This does not buy the VPS, install its initial SSH key, create a cascade,
+  or activate a location for everyone. A successful native HTTPS test is not
+  an authenticated VPN test. Test from the user's client before a separate
+  public rollout.
+
+### Adding a fixed cascade to a split Xray entry without restarting it
+
+`live_cascade.py` is a deploy primitive, not a public onboarding command. It
+accepts only one new dedicated loopback XHTTP listener and one fixed VLESS exit
+on 443. It compares the entire on-disk candidate to the old configuration,
+checks live tags and rule order, then adds the exit, two scoped rules, and the
+listener (in that order). It does not replace the live router or remove existing
+handlers; transient IP-limit rules remain in place. Existing blocking rules
+that precede the appended live route may make the new path more restrictive
+than after a normal boot. In-place route or balancer changes are not supported.
+
+Keep the new frontend on its ordinary HTTPS site while staging. Pause just the
+split agent writer, stage a hidden snapshot, validate the boot config, apply the
+additive changes, and persist the same snapshot's configuration with its boot
+deny guard. Recreate only the agent with the expanded entry tag list and
+`XRAY_PREAPPLIED_THROUGH_GENERATION` set to the staged generation; if it detects
+drift before that generation is applied, it stops rather than reloads Xray.
+Set `XRAY_REQUIRE_LIVE_CASCADE_UPDATES=true` on the entry so that even a
+post-ACK withdrawal cannot fall through to a child restart. Check Xray PID,
+exact ACKs from entry and exit, and the site before switching the new frontend
+and advertising the route. On rollback, verify it was never advertised, switch
+the frontend back and confirm the entry agent is paused **before** withdrawing
+the desired route. Then remove the new inbound before its rules and outbound.
+If SSH or publication status is uncertain, stop and inspect rather than
+withdrawing or restarting implicitly.
+
+### Shared public hostname for more than one cascade (lab only)
+
+When two locations must use the same client-side hostname, SNI and port,
+HAProxy cannot distinguish the locations before Xray authenticates VLESS.
+Use separate per-route credentials for the new location, keeping the existing
+UUIDs for the established route. Scope the new UUIDs to the shared listener;
+resolve them to the original subscription/device for expiry, revocation and
+limits. Only a matched credential can select an exit. An unmatched credential
+or withdrawn exit must not fall through to another location or to `direct`.
+
+Do not replace the live router to introduce a higher-precedence rule. Prepare
+a second loopback listener **with the same TLS and XHTTP identity** via additive
+API calls, with its user-scoped routes and deny guard in place before accepting
+traffic. Then move only the frontend's backend through a graceful HAProxy
+reload, let the old connections drain and only then remove the old listener.
+This still exposes one hostname to clients. The current one-entry-per-route
+control-plane model and the existing systemd unit require changes before a
+production handoff. In particular, reconcile and IP-limit enforcement must
+preserve guards on both listeners for the entire drain.
+
+Local regression tests (with the applicable binaries and `grpcio` installed):
+
+- `AEGIS_TEST_XRAY=/path/to/xray ... pytest deploy/vps/tests/test_shared_entry_xray.py`
+  exercises the two user-scoped routes and denial using synthetic routing RPCs;
+  it does not establish a VPN tunnel.
+- `AEGIS_TEST_HAPROXY=/path/to/haproxy ... pytest deploy/vps/tests/test_shared_entry_haproxy.py`
+  uses only loopback HTTPS to check that reload and rollback keep existing TLS
+  sessions open while steering new sessions on the same frontend.
+
+### Legacy provisioning for nonstandard nodes
+
 Use [add_server.py](add_server.py) from the project root to provision and
 register a fresh VPN node. By default it configures both VLESS transports,
 registers and applies a unique WARP identity, sets `GEMINI_EGRESS=warp` and

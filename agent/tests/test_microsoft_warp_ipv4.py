@@ -5,14 +5,13 @@ from pathlib import Path
 
 import pytest
 
-
 AGENT = Path(__file__).resolve().parents[1]
 TAG = "microsoft-warp-ipv4"
 
 
 def _functions():
     source = (AGENT / "entrypoint.sh").read_text()
-    block = source[source.index("def ensure_github_direct("):source.index("\nensure_warp(config)\n")]
+    block = source[source.index("def ensure_github_direct("):source.index("\nif not entry_mode:\n    ensure_warp(config)\n")]
     tree = ast.parse(block)
     selected = [
         node for node in tree.body

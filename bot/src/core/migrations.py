@@ -98,6 +98,7 @@ MIGRATIONS: dict[str, list[Column]] = {
         Column("added_country_code", "VARCHAR(2)", "VARCHAR(2)"),
     ],
     "servers": [
+        Column("xhttp_ipv4_pool", "JSON", "JSON"),
         Column("gemini_policy", "JSON", "JSON"),
         Column("gemini_policy_generation", "INTEGER", "INTEGER"),
         Column("gemini_preferences", "JSON", "JSON"),

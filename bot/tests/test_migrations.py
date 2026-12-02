@@ -54,6 +54,7 @@ async def test_run_migrations_adds_missing_columns_idempotently():
         value = await session.scalar(text("SELECT subscription_group FROM servers WHERE id = 999"))
         # column default applies to new rows; existing NULLs were backfilled to 'safe'
         assert value in ("safe", None)
+        assert await session.scalar(text("SELECT xhttp_ipv4_pool FROM servers WHERE id = 999")) is None
 
 
 async def test_cdn_monitor_counters_migrate_without_changing_publication_or_credentials():

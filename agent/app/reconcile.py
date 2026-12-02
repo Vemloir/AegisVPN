@@ -1,5 +1,4 @@
 import asyncio
-import copy
 import json
 import os
 import tempfile
@@ -16,6 +15,7 @@ from .control_models import (
     DesiredConnLimit,
     DesiredGeminiAdminProxy,
     DesiredGeminiPolicy,
+    DesiredScopedClient,
     DesiredSnapshot,
 )
 from .xray import (
@@ -165,11 +165,17 @@ def _desired_parts(
     snapshot: DesiredSnapshot,
     *,
     now_ms: int,
-) -> tuple[list[DesiredClient], dict[int, int], list[DesiredCascadeRoute]]:
-    clients: list[DesiredClient] = []
+) -> tuple[list[DesiredClient | DesiredScopedClient], dict[int, int], list[DesiredCascadeRoute]]:
+    clients: list[DesiredClient | DesiredScopedClient] = []
     routes: list[DesiredCascadeRoute] = []
     for item in snapshot.items:
-        if isinstance(item, DesiredClient) and (item.expire_ms is None or item.expire_ms > now_ms):
+        if isinstance(item, (DesiredClient, DesiredScopedClient)) and (item.expire_ms is None or item.expire_ms > now_ms):
+            if isinstance(item, DesiredScopedClient) and (
+                snapshot.schema_version < 2 or not settings.cascade_entry_tags
+                or not set(item.inbound_tags).issubset(settings.cascade_entry_tags)
+                or len(item.inbound_tags) != len(set(item.inbound_tags))
+            ):
+                raise ReconcileError("invalid scoped client inbound")
             clients.append(item)
         elif isinstance(item, DesiredCascadeService):
             clients.append(
@@ -182,6 +188,17 @@ def _desired_parts(
             )
         elif isinstance(item, DesiredCascadeRoute):
             routes.append(item)
+    aliases = {
+        route.route_id: route.inbound_tags
+        for route in routes
+        if len(route.inbound_tags) == 1 and route.inbound_tags[0] in settings.cascade_shared_inbounds.values()
+    }
+    for client in clients:
+        if client.email.startswith("route_"):
+            match = cascade.ALIAS_EMAIL.fullmatch(client.email)
+            if (not match or not isinstance(client, DesiredScopedClient)
+                    or client.inbound_tags != aliases.get(int(match[1]))):
+                raise ReconcileError("invalid shared cascade credential scope")
     overrides = {item.user_id: item.limit for item in snapshot.items if isinstance(item, DesiredConnLimit)}
     return clients, overrides, routes
 
@@ -254,7 +271,9 @@ async def reconcile_snapshot(
 
     async with config_lock:
         config = await get_xray_config()
-        original = copy.deepcopy(config)
+        # Policy overlays replace the sections they change. Client updates
+        # below do the same so rollback can retain the original by reference.
+        original = config.copy()
         policies = [item.policy for item in snapshot.items if isinstance(item, DesiredGeminiPolicy)]
         if len(policies) > 1:
             raise ReconcileError("Duplicate Gemini policy")
@@ -266,6 +285,13 @@ async def reconcile_snapshot(
         active_emails = {client.email for client in desired_clients}
         admin_users = sorted(set(admin_items[0].users) & active_emails) if admin_items else []
         admin_port = admin_items[0].port if admin_users else None
+        if settings.cascade_limit_tags:
+            if settings.cascade_direct_entry:
+                cascade.direct_entry_inbounds(config)
+            else:
+                cascade.entry_inbounds(config, settings.cascade_entry_tags, settings.cascade_shared_inbounds)
+            if policies or admin_users:
+                raise ReconcileError("node-wide Gemini policy is not allowed on a cascade entry")
         if policies:
             gemini_policy.apply_policy(config, policies[0])
         gemini_admin_proxy.apply(config, admin_users, admin_port)
@@ -276,16 +302,40 @@ async def reconcile_snapshot(
         desired_emails = {client.email for client in desired_clients}
         pending_revocations = load_pending_revocations()
         effective_pending = pending_revocations - desired_emails
-        cascade_changed = cascade.apply_cascade_routes(config, desired_routes)
+        cascade_changed = cascade.apply_cascade_routes(config, desired_routes, shared=settings.cascade_shared_inbounds)
         additions: list[tuple[dict, dict]] = []
         removals: list[tuple[str, str]] = []
         removed_emails: set[str] = set()
         config_changed = cascade_changed or gemini_changed
 
-        for inbound in list_vless_inbounds(config):
-            existing = list(inbound.setdefault("settings", {}).setdefault("clients", []))
+        inbounds = config.get("inbounds", [])
+        updated_inbounds = None
+        original_by_prepared = {new: old for old, new in settings.cascade_shared_inbounds.items()}
+        for index, inbound in enumerate(inbounds):
+            if inbound.get("protocol") != "vless":
+                continue
+            inbound_settings = inbound.get("settings", {})
+            existing = inbound_settings.get("clients", [])
+            desired_records = [
+                build_client_record(item.uuid, item.email, inbound)
+                for item in desired_clients
+                if (
+                    not isinstance(item, DesiredScopedClient) or inbound.get("tag") in item.inbound_tags
+                    or original_by_prepared.get(inbound.get("tag")) in item.inbound_tags
+                )
+            ]
+            identical = existing == desired_records
+            if not identical or "clients" not in inbound_settings:
+                if updated_inbounds is None:
+                    updated_inbounds = inbounds.copy()
+                updated_inbounds[index] = {
+                    **inbound,
+                    "settings": {**inbound_settings, "clients": desired_records},
+                }
+            if identical:
+                continue
+            config_changed = True
             existing_by_uuid = {record.get("id"): record for record in existing if record.get("id")}
-            desired_records = [build_client_record(item.uuid, item.email, inbound) for item in desired_clients]
             desired_by_uuid = {record["id"]: record for record in desired_records}
 
             for uuid, record in existing_by_uuid.items():
@@ -305,9 +355,8 @@ async def reconcile_snapshot(
                     continue
                 additions.append((inbound, desired_record))
 
-            if existing != desired_records:
-                inbound["settings"]["clients"] = desired_records
-                config_changed = True
+        if updated_inbounds is not None:
+            config["inbounds"] = updated_inbounds
 
         override_changed = dict(connlimit._overrides) != desired_overrides
         previous = load_applied_state()
@@ -333,6 +382,10 @@ async def reconcile_snapshot(
         )
         if observe or not changed:
             return result
+        if settings.xray_require_live_cascade_updates and cascade_changed:
+            raise ReconcileError("cascade topology change requires live apply; Xray left running")
+        if previous.generation < settings.xray_preapplied_through_generation and (config_changed or policy_changed):
+            raise ReconcileError("preapplied configuration differs; Xray left running")
 
         newly_revoked = removed_emails - desired_emails
         pending_revocations = effective_pending | newly_revoked

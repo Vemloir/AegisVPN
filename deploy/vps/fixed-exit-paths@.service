@@ -1,0 +1,22 @@
+[Unit]
+Description=Fixed exit TCP path selector for cascade route %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+EnvironmentFile=/etc/aegis/fixed-exit-paths/%i.env
+ExecStart=/usr/bin/python3 -I /opt/aegis/fixed_exit_paths.py /etc/aegis/fixed-exit-paths/%i.json --sha256 ${MANIFEST_SHA256} --route-id %i
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+LimitNOFILE=2048
+
+[Install]
+WantedBy=multi-user.target

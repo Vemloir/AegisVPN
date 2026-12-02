@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from aiogram import html
 from aiogram.types import InlineKeyboardMarkup
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from src.core.config import settings
@@ -13,7 +13,7 @@ from src.models import Server, ServerAccessGrant, Subscription, SubscriptionServ
 from src.services import SubscriptionService, subscription_ips
 
 from .common import fmt_bytes
-from .keyboards import server_manage_keyboard, user_manage_keyboard
+from .keyboards import DISABLED_SERVERS_PAGE_SIZE, admin_server_label, server_manage_keyboard, user_manage_keyboard
 
 
 def _cdn_share(row) -> str:
@@ -48,16 +48,29 @@ async def render_server_details(server_id: int) -> tuple[str, InlineKeyboardMark
             else:
                 access_lines.append("- Пока никого не добавили")
 
-        hide_line = "Выдача подписки: скрыта (существующие клиенты продолжают работать)\n" if server.hidden_from_subscription else ""
+        hide_line = (
+            "Выдача подписки: скрыта (существующие клиенты продолжают работать)\n"
+            if server.hidden_from_subscription
+            else ""
+        )
         if server.preview_only:
             hide_line += "Превью: видна только тестерам (PREVIEW_TG_IDS), нет в автовыборе и на сайте\n"
+        pool = server.xhttp_ipv4_pool
+        pool_text = html.quote(", ".join(pool)) if pool else "по умолчанию"
         text = (
-            f"{html.bold(SubscriptionService.format_server_label(server))}\n\n"
+            f"{html.bold(admin_server_label(server))}\n\n"
             f"Статус: {status}\n"
             f"{hide_line}"
-            f"Хост: {server.host}:{server.port}\n" + "\n".join(access_lines)
+            f"Хост: {html.quote(server.host)}:{server.port}\n"
+            f"Пул IPv4 (XHTTP): {pool_text}\n" + "\n".join(access_lines)
         )
-        return text, server_manage_keyboard(server)
+        disabled_page = 0
+        if not server.is_active:
+            preceding = await session.scalar(
+                select(func.count()).select_from(Server).where(Server.is_active.is_(False), Server.id < server.id)
+            )
+            disabled_page = (preceding or 0) // DISABLED_SERVERS_PAGE_SIZE
+        return text, server_manage_keyboard(server, disabled_page=disabled_page)
 
 
 async def render_user_details(tg_id: int) -> tuple[str, InlineKeyboardMarkup] | None:

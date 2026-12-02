@@ -1,0 +1,9 @@
+{
+  "control": "193.111.117.197",
+  "entry": "45.8.146.199",
+  "entry_name": "notes.vemloir.dev",
+  "key": "~/.ssh/aegis-ops",
+  "ca_dir": "~/.config/aegisvpn/control-ca",
+  "control_url": "https://api.aegisvpn.org",
+  "transits": {"stockholm": "176.97.77.56", "madrid": "38.180.215.52"}
+}

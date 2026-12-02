@@ -1,5 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from ipaddress import IPv6Address
+from urllib.parse import urlsplit, urlunsplit
 
+from src.core.config import settings
 from src.models import Server, Subscription
 from src.services import SubscriptionService
 from src.services.subscription_service import _RU_CN_DIRECT_DOMAINS
@@ -240,6 +243,42 @@ def test_xhttp_only_server_keeps_xhttp_default():
     link = SubscriptionService.normalize_vless_uri(_AGENT_RAW, _xhttp_only_server(), transport=None)
     assert "type=xhttp" in link
     assert "flow=" not in link
+
+
+def test_xhttp_ipv4_pool_changes_only_the_xhttp_address(monkeypatch):
+    server = _hy2_node_server()
+    baseline = urlsplit(SubscriptionService.normalize_vless_uri(_AGENT_RAW, server))
+    tcp = SubscriptionService.normalize_vless_uri(_AGENT_RAW, server, transport="tcp")
+    server.xhttp_ipv4_pool = ["45.8.146.199", "195.133.11.5"]
+    actual = urlsplit(SubscriptionService.normalize_vless_uri(_AGENT_RAW, server))
+    assert actual == baseline._replace(netloc=f"{baseline.username}@45.8.146.199:{baseline.port}")
+    assert SubscriptionService.normalize_vless_uri(_AGENT_RAW, server, transport="tcp") == tcp
+    assert server.host == "203.0.113.10"
+    monkeypatch.setattr(settings, "xhttp_subscription_ipv6", {server.id: IPv6Address("2001:db8::10")})
+    assert urlsplit(SubscriptionService.normalize_vless_uri(_AGENT_RAW, server)).hostname == "2001:db8::10"
+    monkeypatch.setattr(settings, "xhttp_subscription_ipv6", {})
+    server.xhttp_ipv4_pool = None
+    assert SubscriptionService.normalize_vless_uri(_AGENT_RAW, server) == urlunsplit(baseline)
+
+
+def test_xhttp_subscription_ipv6_only_changes_the_selected_address(monkeypatch):
+    server = _hy2_node_server()
+    other = _xhttp_only_server()
+    baseline = SubscriptionService.normalize_vless_uri(_AGENT_RAW, server)
+    other_baseline = SubscriptionService.normalize_vless_uri(_AGENT_RAW, other)
+    tcp_baseline = SubscriptionService.normalize_vless_uri(_AGENT_RAW, server, transport="tcp")
+    ipv6 = IPv6Address("2001:db8::10")
+    monkeypatch.setattr(settings, "xhttp_subscription_ipv6", {server.id: ipv6})
+
+    link = SubscriptionService.normalize_vless_uri(_AGENT_RAW, server)
+    previous, current = urlsplit(baseline), urlsplit(link)
+    assert link == baseline.replace("@203.0.113.10:", "@[2001:db8::10]:")
+    assert current.hostname == str(ipv6) and current.port == previous.port == 443
+    cfg = SubscriptionService._vless_link_to_xray_config(link, server)
+    assert cfg["outbounds"][0]["settings"]["vnext"][0]["address"] == str(ipv6)
+    assert SubscriptionService.normalize_vless_uri(_AGENT_RAW, other) == other_baseline
+    assert SubscriptionService.normalize_vless_uri(_AGENT_RAW, server, transport="tcp") == tcp_baseline
+    assert server.host == "203.0.113.10"
 
 
 def test_tcp_transport_uses_tcp_port_and_vision_flow():

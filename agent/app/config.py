@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     # Small deltas stay live; larger batches use one validated hard reload
     # instead of spawning one Xray CLI process per inbound/client mutation.
     xray_live_delta_limit: int = 32
+    # During a guarded live topology change, ACK only an already installed
+    # configuration until this generation has been applied. No child reload.
+    xray_preapplied_through_generation: int = 0
+    # On a hot-managed entry, topology changes must be preinstalled by the
+    # operator, even if the control plane withdraws a route after its ACK.
+    xray_require_live_cascade_updates: bool = False
 
     # Per-subscription simultaneous-IP limit (anti account-sharing).
     # 0 disables enforcement. Excess source IPs are blocked via xray api sib.
@@ -89,6 +95,17 @@ class Settings(BaseSettings):
     control_max_snapshot_bytes: int = 64 * 1_048_576
     control_max_pages: int = 4096
     control_max_items: int = 1_000_000
+    # XHTTP inbounds behind the local SNI frontend on public TCP/443.
+    cascade_entry_tags: tuple[str, ...] = ()
+    # Old listener -> prepared listener for a make-before-break handoff on
+    # one public HTTPS hostname. All other duplicate SNI pairs are rejected.
+    cascade_shared_inbounds: dict[str, str] = {}
+    # A single exit can use a native public XHTTP listener, without HAProxy.
+    cascade_direct_entry: bool = False
+
+    @property
+    def cascade_limit_tags(self) -> tuple[str, ...]:
+        return self.cascade_entry_tags or (("vless-in",) if self.cascade_direct_entry else ())
 
     @field_validator(
         "xray_tcp_port",

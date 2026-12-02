@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from src.api.main import app
 from src.core.config import settings
 from src.core.database import async_session_maker, engine
-from src.models import CdnEndpoint, Server, Subscription, SubscriptionServer, User
+from src.models import CdnEndpoint, NodeTelemetry, Server, ServerTransportPref, Subscription, SubscriptionServer, User
 from src.models.base import Base
 from src.scheduler import tasks
 from src.services import SubscriptionService, cdn_service
@@ -113,6 +113,61 @@ def _cdn_paths(cfg: dict) -> list[str]:
 
 
 BEGET = {"provider": "Beget", "host": "abc.begetcdn.cloud"}
+
+
+async def test_direct_xhttp_replacement_preserves_location_preferences_and_cdn(monkeypatch):
+    now = datetime.now(UTC).replace(tzinfo=None)
+    primary = _cdn_node(control_mode="pull", tcp_port=2053)
+    token = await _seed(monkeypatch, cdn_server=primary, endpoints=[BEGET])
+    async with async_session_maker() as session:
+        backend = _node(
+            host="203.0.113.99", name="Hidden replacement", hidden_from_subscription=True,
+            public_key="NEWPBK", short_id="NEWSID", control_mode="pull", control_last_seen_at=now,
+            desired_generation=7, applied_generation=7,
+        )
+        session.add(backend)
+        await session.flush()
+        for id_, host, key, sid, path in (
+            (primary.id, primary.host, primary.public_key, primary.short_id, "/old"),
+            (backend.id, backend.host, backend.public_key, backend.short_id, "/new"),
+        ):
+            query = [["type", "xhttp"], ["security", "reality"], ["sni", "www.example.test"],
+                     ["pbk", key], ["sid", sid], ["path", path]]
+            session.add(NodeTelemetry(
+                server_id=id_, sequence=1, payload={"subscription_templates": [
+                    {"profile": "safe", "host": host, "port": 443, "query": query},
+                ]},
+            ))
+        sub = await SubscriptionService.get_subscription_by_token(session, token)
+        backend_id, sub_id, user_id = backend.id, sub.id, sub.user_id
+        session.add(SubscriptionServer(subscription_id=sub_id, server_id=backend_id, is_synced=False))
+        await session.commit()
+
+    baseline = await _json_configs(token)
+    monkeypatch.setattr(settings, "xhttp_subscription_nodes", {primary.id: backend_id})
+    assert await _json_configs(token) == baseline
+    async with async_session_maker() as session:
+        link = await session.get(SubscriptionServer, (sub_id, backend_id))
+        link.is_synced = True
+        await session.commit()
+    actual = await _json_configs(token)
+    location = _by_host(actual, "203.0.113.99")
+    old = _by_host(baseline, primary.host)
+    assert location["remarks"] == old["remarks"]
+    assert location["outbounds"][1:] == old["outbounds"][1:]
+    assert location["routing"] == old["routing"]
+    proxy = location["outbounds"][0]
+    assert proxy["settings"]["vnext"][0]["users"][0]["id"] == UUID
+    assert proxy["streamSettings"]["xhttpSettings"]["path"] == "/new"
+    assert proxy["streamSettings"]["realitySettings"]["publicKey"] == "NEWPBK"
+    assert any(o.get("settings") == proxy["settings"] for o in actual[0]["outbounds"])
+
+    async with async_session_maker() as session:
+        session.add(ServerTransportPref(user_id=user_id, server_id=primary.id, protocol="vless", transport="tcp"))
+        await session.commit()
+    direct = _by_host(await _json_configs(token), primary.host)["outbounds"][0]
+    assert direct["streamSettings"]["network"] == "tcp"
+    assert direct["settings"]["vnext"][0]["port"] == 2053
 
 
 async def test_location_gets_its_cdn_resources_as_a_fallback_tier(monkeypatch):

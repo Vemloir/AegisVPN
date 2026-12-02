@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Как измерить время HTTPS — Заметки о Linux и сети</title><link rel="stylesheet" href="/style.css"></head>
+<body><main>
+  <nav><a href="/">К содержанию</a></nav>
+  <h1>Как измерить время HTTPS</h1>
+  <p>Пинг измеряет ответ на ICMP-пакет. Он не открывает TCP-соединение, не проверяет сертификат и не скачивает страницу.</p>
+  <pre><code>curl -sS --max-time 15 -o /dev/null \
+  -w 'HTTP: %{http_code}\nTCP: %{time_connect}\nTLS: %{time_appconnect}\nБайт: %{size_download}\nВсего: %{time_total}\n' \
+  https://example.com/</code></pre>
+  <p>Все времена отсчитываются от начала запроса. Разность между временем TLS и TCP показывает, сколько заняло согласование TLS. Смотрите также на код завершения curl: сервер может вернуть HTTP 200, но оборвать передачу до конца.</p>
+  <p>Для сравнения двух сетей берите один URL, повторяйте запрос несколько раз и записывайте не только лучшие значения, но и таймауты.</p>
+</main></body></html>

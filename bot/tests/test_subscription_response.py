@@ -1,5 +1,7 @@
+from base64 import b64decode
 from datetime import UTC, datetime, timedelta
 
+from src.core.config import settings
 from src.main import client_wants_xray_json, subscription_metadata_headers
 from src.models import Subscription
 from src.services import SubscriptionService
@@ -36,6 +38,21 @@ def test_subscription_metadata_keeps_usage_and_update_contract():
     assert headers["Profile-Update-Interval"] == "1"
     assert headers["Subscription-Ping-Onopen-Enabled"] == "1"
     assert headers["Subscription-Userinfo"].startswith("upload=123; download=456; total=0; expire=")
+
+
+def test_subscription_description_uses_announce_without_changing_title(monkeypatch):
+    text = "Временное предупреждение: возможны проблемы с доступом."
+    sub = _subscription()
+    for profile in (SubscriptionService.SAFE_PROFILE, SubscriptionService.FAST_PROFILE):
+        monkeypatch.setattr(settings, "subscription_notice", "")
+        baseline = subscription_metadata_headers(sub, profile)
+        assert "Announce" not in baseline
+        monkeypatch.setattr(settings, "subscription_notice", text)
+        headers = subscription_metadata_headers(sub, profile)
+        encoding, raw = headers.pop("Announce").split(":", 1)
+        assert encoding == "base64"
+        assert b64decode(raw, validate=True).decode("utf-8") == text
+        assert headers == baseline
 
 
 def test_varmlen_receives_xray_json_subscription():

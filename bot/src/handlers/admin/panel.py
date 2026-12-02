@@ -46,6 +46,17 @@ async def cq_admin_back(call: CallbackQuery, state: FSMContext):
     await call.answer()
 
 
+def _format_online_section(title: str, rows: list[tuple[str, str, int]]) -> str:
+    if not rows:
+        return ""
+    lines = []
+    for flag, name, count in rows:
+        label = html.quote(f"{flag} {name}" if flag else name)
+        value = str(count) if count >= 0 else "н/д"
+        lines.append(f"  {label}: {value}")
+    return f"\n\n{title}:\n" + "\n".join(lines)
+
+
 @router.callback_query(F.data == "admin_stats")
 async def cq_admin_stats(call: CallbackQuery):
     if not is_admin(call.from_user.id):
@@ -53,19 +64,13 @@ async def cq_admin_stats(call: CallbackQuery):
         return
 
     stats = await AdminService.get_stats()
-    nodes_text = ""
-    if stats.nodes_online:
-        lines = []
-        for flag, name, count in stats.nodes_online:
-            label = f"{flag} {name}"
-            value = str(count) if count >= 0 else "н/д"
-            lines.append(f"  {label}: {value}")
-        nodes_text = "\n\nОнлайн по нодам:\n" + "\n".join(lines)
+    entries_text = _format_online_section("Онлайн (вход)", stats.entries_online)
+    nodes_text = _format_online_section("Онлайн по локациям", stats.nodes_online)
     traffic_text = ""
     if stats.traffic_per_server:
         lines = []
         for flag, name, up, down in stats.traffic_per_server:
-            label = f"{flag} {name}" if flag else name
+            label = html.quote(f"{flag} {name}" if flag else name)
             lines.append(f"  {label}: ↑ {fmt_bytes(up)} / ↓ {fmt_bytes(down)}")
         lines.append(f"  Всего: ↑ {fmt_bytes(stats.traffic_total_up)} / ↓ {fmt_bytes(stats.traffic_total_down)}")
         traffic_text = "\n\nТрафик по локациям:\n" + "\n".join(lines)
@@ -73,7 +78,7 @@ async def cq_admin_stats(call: CallbackQuery):
     if stats.cdn_traffic_per_server:
         lines = []
         for flag, name, up, down in stats.cdn_traffic_per_server:
-            label = f"{flag} {name}" if flag else name
+            label = html.quote(f"{flag} {name}" if flag else name)
             lines.append(f"  {label}: ↑ {fmt_bytes(up)} / ↓ {fmt_bytes(down)}")
         # The CDN bills what it delivers: the subscribers' downloads.
         delivered = sum(down for _flag, _name, _up, down in stats.cdn_traffic_per_server)
@@ -85,6 +90,7 @@ async def cq_admin_stats(call: CallbackQuery):
         f"Пользователей: {stats.users}\n"
         f"Активных подписок: {stats.active_subscriptions}\n"
         f"Забаненных: {stats.banned_users}"
+        f"{entries_text}"
         f"{nodes_text}"
         f"{traffic_text}"
         f"{cdn_text}"

@@ -6,7 +6,7 @@ import json
 import re
 import secrets
 import uuid as _uuid_mod
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
@@ -14,12 +14,36 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsp
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.control.state import latest_snapshot
 from src.core.config import settings
 from src.core.logger import logger
-from src.models import Device, Server, ServerTransportPref, Subscription, SubscriptionServer, User
+from src.models import (
+    CascadeRoute,
+    Device,
+    NodeSnapshotPage,
+    Server,
+    ServerTransportPref,
+    Subscription,
+    SubscriptionServer,
+    User,
+)
 from src.services import cdn_service, geoip
 from src.services.agent_client import AgentClient
-from src.services.cascade_service import advertisable_routes
+from src.services.cascade_service import (
+    additional_location_exit,
+    advertisable_routes,
+    cascade_subscription_routes,
+    is_additional_location,
+    is_shared_entry_route,
+    route_inbound_tag,
+    route_public_hostname,
+    route_subscription_source_id,
+    scoped_cascade_source,
+    shared_entry_alias_uuid,
+    shared_entry_source_tag,
+    shared_public_source,
+    supports_multi_entry,
+)
 from src.services.node_control_service import NodeControlService
 from src.services.preview import sees_previews, visible_servers
 from src.services.server_access_service import ServerAccessService
@@ -152,6 +176,31 @@ def _cascade_visible_servers(
 def _replace_link_label(link: str, label: str) -> str:
     parts = urlsplit(link)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, label.strip()))
+
+
+# Legacy private route captions hidden from subscriptions only. Their credentials,
+# transit and readiness checks still serve existing manually imported profiles.
+_HIDDEN_ENTRY_CAPTIONS = frozenset({"Sweden via Russia", "Germany via Russia", "USA via Russia"})
+
+
+def _display_pairs(pairs):
+    """Move US locations to the end of the public list, before trailing Preview profiles.
+
+    Presentation only: do not reorder the input used to build Auto-select or CDN tags.
+    """
+    def public_us(pair):
+        server = pair[0]
+        return getattr(server, "country_code", None) == "US" and not getattr(server, "preview_only", False)
+
+    rest, us = [], []
+    for pair in pairs:
+        (us if public_us(pair) else rest).append(pair)
+    if us:
+        cut = len(rest)
+        while cut and getattr(rest[cut - 1][0], "preview_only", False):
+            cut -= 1
+        rest[cut:cut] = us
+    return rest
 
 
 class SubscriptionService:
@@ -552,6 +601,14 @@ class SubscriptionService:
         # drop the sslip.io dependency (a third-party DNS that, when it hiccups,
         # takes down every location except the one already on a bare IP).
         target_host = server.host or parts.hostname
+        if is_xhttp:
+            pool = server.xhttp_ipv4_pool
+            if pool:
+                target_host = pool[0]
+            if (override := settings.xhttp_subscription_ipv6.get(server.id)) is not None:
+                target_host = str(override)
+        if target_host and ":" in target_host and not target_host.startswith("["):
+            target_host = f"[{target_host}]"
         # TCP carries its own inbound port; XHTTP keeps the agent/server port.
         target_port = override_port or parts.port or server.port
         netloc = f"{userinfo}@{target_host}:{target_port}" if userinfo else f"{target_host}:{target_port}"
@@ -631,6 +688,106 @@ class SubscriptionService:
         )
 
     @staticmethod
+    async def _cascade_location_link(
+        session: AsyncSession, route: CascadeRoute, location: Server, client_uuid: str, duplicate_name_keys: set[str],
+    ) -> str | None:
+        entry = await session.get(Server, route.entry_server_id)
+        if not entry:
+            return None
+        if is_shared_entry_route(route):
+            source = await shared_public_source(session, route)
+            label = (route.transport_policy or {}).get("public_label")
+            if (not source or source.id != location.id or not isinstance(label, str) or not label.strip()
+                    or len(label) > 80 or not label.isprintable()
+                    or not any(r.id == route.id for r in await advertisable_routes(session, {entry.id}))):
+                return None
+            return await SubscriptionService._shared_cascade_link(session, entry, route, client_uuid,
+                                                                  f"{location.flag} {label}".strip())
+        scope = await scoped_cascade_source(session, entry)
+        if not scope or scope[0].id != location.id or scope[1].id != route.id:
+            return None
+        _, _, tag = scope
+        if (
+            entry.applied_generation < 1 or entry.applied_generation != entry.desired_generation
+            or not entry.applied_digest or entry.control_last_error or not entry.control_last_seen_at
+            or entry.control_last_seen_at < datetime.now(UTC).replace(tzinfo=None)
+            - timedelta(seconds=settings.node_control_health_max_age_seconds)
+        ):
+            return None
+        snapshot = await latest_snapshot(session, entry.id)
+        if not snapshot or snapshot.generation != entry.applied_generation or snapshot.digest != entry.applied_digest:
+            return None
+        if not any(ready.id == route.id for ready in await advertisable_routes(session, {entry.id})):
+            return None
+        pages = await session.scalars(select(NodeSnapshotPage.items).where(
+            NodeSnapshotPage.server_id == entry.id, NodeSnapshotPage.generation == snapshot.generation,
+        ))
+        if not any(
+            item.get("uuid") == client_uuid and (
+                item.get("kind") == "client"
+                or (item.get("kind") == "scoped_client" and item.get("inbound_tags") == [tag])
+            )
+            for page in pages for item in page
+        ):
+            return None
+        raw = await NodeControlService.build_subscription_uri(session, entry, client_uuid, profile="cascade", inbound_tag=tag)
+        if not raw:
+            return None
+        query = dict(parse_qsl(urlsplit(raw).query))
+        hostname = route_public_hostname(route)
+        if not hostname or query.get("sni", "").lower() != hostname or query.get("pbk") != entry.public_key or query.get("sid") != entry.short_id:
+            return None
+        normalized = urlsplit(SubscriptionService.normalize_vless_uri(raw, entry, transport="xhttp"))
+        label = SubscriptionService.format_server_label(location, duplicate_name_keys)
+        return urlunsplit(normalized._replace(netloc=f"{client_uuid}@{hostname}:443", fragment=label))
+
+    @staticmethod
+    async def _acknowledged_shared_uuid(
+        session: AsyncSession, server: Server, route: CascadeRoute, client_uuid: str,
+    ) -> str | None:
+        try:
+            alias = shared_entry_alias_uuid(route, client_uuid)
+        except ValueError:
+            return None
+        now = datetime.now(UTC).replace(tzinfo=None)
+        snap = await latest_snapshot(session, server.id)
+        if (
+            not snap or snap.generation != server.applied_generation or snap.generation != server.desired_generation
+            or snap.digest != server.applied_digest or server.control_last_error or not server.control_last_seen_at
+            or server.control_last_seen_at < now - timedelta(seconds=settings.node_control_health_max_age_seconds)
+        ):
+            return None
+        pages = await session.scalars(select(NodeSnapshotPage.items).where(
+            NodeSnapshotPage.server_id == server.id, NodeSnapshotPage.generation == snap.generation,
+        ))
+        if any(item.get("uuid") == alias and item.get("kind") == "scoped_client"
+                and item.get("inbound_tags") == [route_inbound_tag(route)]
+                for page in pages for item in page):
+            return alias
+        return None
+
+    @staticmethod
+    async def _shared_cascade_link(session, entry, route, client_uuid, label):
+        hostname = route_public_hostname(route)
+        alias = await SubscriptionService._acknowledged_shared_uuid(session, entry, route, client_uuid)
+        if not hostname or not alias:
+            return None
+        raw = await NodeControlService.build_subscription_uri(
+            session, entry, alias, profile="cascade", inbound_tag=route_inbound_tag(route),
+        )
+        if not raw:
+            return None
+        parts = urlsplit(raw)
+        query = dict(parse_qsl(parts.query))
+        if (parts.username != alias or parts.port != 443 or query.get("sni") != hostname
+                or query.get("type") != "xhttp" or query.get("security") != "reality"
+                or query.get("pbk") != entry.public_key or query.get("sid") != entry.short_id
+                or not query.get("path")):
+            return None
+        normalized = urlsplit(SubscriptionService.normalize_vless_uri(raw, entry, transport="xhttp"))
+        return _replace_link_label(urlunsplit(normalized._replace(netloc=f"{alias}@{hostname}:443")), label)
+
+    @staticmethod
     async def _collect_links(
         session: AsyncSession,
         sub_token: str,
@@ -672,7 +829,10 @@ class SubscriptionService:
             session,
             {server.id for server in servers if server.node_role == "entry"},
         )
-        route_labels_by_entry = {route.entry_server_id: route.label for route in routes}
+        routes_by_entry: dict[int, list[CascadeRoute]] = defaultdict(list)
+        for route in routes:
+            routes_by_entry[route.entry_server_id].append(route)
+        route_labels_by_entry = {server_id: group[0].label for server_id, group in routes_by_entry.items()}
         servers = _cascade_visible_servers(servers, route_labels_by_entry)
 
         servers = sorted(servers, key=SubscriptionService.server_sort_key)
@@ -693,17 +853,145 @@ class SubscriptionService:
         # remains authoritative for direct locations and is ignored for entry
         # routes until a separate UDP cascade is designed.
         hy2_server_ids.difference_update(route_labels_by_entry)
+        # A hidden direct backend can replace just the primary XHTTP link.
+        # Keep the logical server in the result for CDN, label and selection.
+        xhttp_locations = {
+            server.id for server in servers
+            if server.node_role != "entry" and server.control_mode == "pull"
+            and server.id not in hy2_server_ids
+            and SubscriptionService.resolve_transport(
+                server, SubscriptionService.PROTOCOL_VLESS, transport_by_server.get(server.id),
+            ) == "xhttp"
+        }
+        published: dict[int, list[CascadeRoute]] = defaultdict(list)
+        extra_routes = []
+        for route in await cascade_subscription_routes(session, server_ids):
+            if (route.transport_policy or {}).get("publish_to_location") is not True:
+                continue
+            source_id = route_subscription_source_id(route)
+            if is_additional_location(route):
+                if include_all_profiles:
+                    extra_routes.append(route)
+            elif source_id in xhttp_locations:
+                published[source_id].append(route)
+        replacement_by_location = {
+            id_: settings.xhttp_subscription_nodes[id_] for id_ in xhttp_locations if id_ in settings.xhttp_subscription_nodes
+        }
+        replacements: dict[int, Server] = {}
+        if replacement_by_location:
+            results = await session.scalars(
+                select(Server).join(SubscriptionServer).where(
+                    Server.id.in_(set(replacement_by_location.values())),
+                    Server.is_active.is_(True),
+                    Server.hidden_from_subscription.is_(True),
+                    Server.node_role != "entry",
+                    Server.access_mode == "public",
+                    Server.control_mode == "pull",
+                    Server.control_last_error.is_(None),
+                    Server.control_last_seen_at >= datetime.now(UTC).replace(tzinfo=None)
+                    - timedelta(seconds=settings.node_control_health_max_age_seconds),
+                    Server.applied_generation > 0,
+                    Server.applied_generation == Server.desired_generation,
+                    SubscriptionServer.subscription_id == sub.id,
+                    SubscriptionServer.is_synced.is_(True),
+                )
+            )
+            replacements = {server.id: server for server in results}
+
         # AsyncSession cannot run concurrent queries. Resolve pull-node templates
         # sequentially before the network fetches below are gathered.
         pull_links: dict[int, str | None] = {}
+        replacement_links: dict[int, str] = {}
+        multi_entry_links: dict[int, list[str]] = {}
         for server in servers:
             if server.control_mode != "pull":
+                continue
+            if server.node_role == "entry" and supports_multi_entry(server):
+                # A missing or ambiguous template must not silently turn these
+                # routes into the same entry's ordinary direct link.
+                multi_entry_links[server.id] = []
+                group = routes_by_entry[server.id]
+                tagged_links = []
+                names: dict[str, str | None] = {}
+                ordinary = [route for route in group if not is_shared_entry_route(route)]
+                shared = [route for route in group if is_shared_entry_route(route)]
+                for route in ordinary:
+                    tag = route_inbound_tag(route)
+                    raw = await NodeControlService.build_subscription_uri(
+                        session, server, effective_uuid, profile="cascade", inbound_tag=tag,
+                    )
+                    if not raw:
+                        break
+                    name = dict(parse_qsl(urlsplit(raw).query)).get("sni", "").lower()
+                    if not name or name in names:
+                        break
+                    names[name] = tag
+                    normalized = SubscriptionService.normalize_vless_uri(raw, server, transport="xhttp")
+                    if "public_hostname" in (route.transport_policy or {}):
+                        hostname = route_public_hostname(route)
+                        if not server.preview_only or hostname != name:
+                            break
+                        parts = urlsplit(normalized)
+                        userinfo = parts.netloc.rpartition("@")[0]
+                        normalized = urlunsplit(parts._replace(netloc=f"{userinfo}@{hostname}:443"))
+                    tagged_links.append(_replace_link_label(normalized, route.label))
+                if len(tagged_links) != len(ordinary):
+                    continue
+                # Keep all validated SNI/tag pairs for shared-route lookup, but
+                # don't emit a second entry profile for a promoted location.
+                tagged_links = [link for route, link in zip(ordinary, tagged_links, strict=True)
+                                if (route.transport_policy or {}).get("publish_to_location") is not True
+                                and route.label not in _HIDDEN_ENTRY_CAPTIONS]
+                for route in shared:
+                    hostname = route_public_hostname(route)
+                    source = shared_entry_source_tag(route)
+                    if not hostname or not source or names.get(hostname) != source:
+                        continue
+                    if (not owner or owner.is_banned or owner.tg_id not in settings.admin_ids
+                            or (route.transport_policy or {}).get("publish_to_location") is True):
+                        continue
+                    shared_link = await SubscriptionService._shared_cascade_link(session, server, route, effective_uuid, route.label)
+                    if shared_link:
+                        tagged_links.append(shared_link)
+                multi_entry_links[server.id] = tagged_links
                 continue
             target_profile = (
                 SubscriptionService.FAST_PROFILE
                 if server.subscription_group == SubscriptionService.FAST_PROFILE
                 else SubscriptionService.SAFE_PROFILE
             )
+            routes_for_location = published.get(server.id, [])
+            # A promoted shared route uses a geographically distinct exit. Do
+            # not silently replace it with the former primary on missing ACK.
+            if any(is_shared_entry_route(r) for r in routes_for_location) and len(routes_for_location) != 1:
+                continue
+            if len(routes_for_location) == 1:
+                link = await SubscriptionService._cascade_location_link(
+                    session, routes_for_location[0], server, effective_uuid, duplicate_name_keys,
+                )
+                if link:
+                    replacement_links[server.id] = link
+                    continue
+                if is_shared_entry_route(routes_for_location[0]):
+                    continue
+            backend = replacements.get(replacement_by_location.get(server.id))
+            if backend is not None and backend.subscription_group == server.subscription_group:
+                raw = await NodeControlService.build_subscription_uri(
+                    session, backend, effective_uuid, profile=target_profile,
+                )
+                if raw:
+                    parts = urlsplit(raw)
+                    query = dict(parse_qsl(parts.query))
+                    if (
+                        parts.port == backend.port == 443 and query.get("type") == "xhttp"
+                        and query.get("security") == "reality" and query.get("sni") and query.get("path")
+                        and query.get("pbk") == backend.public_key and query.get("sid") == backend.short_id
+                    ):
+                        normalized = SubscriptionService.normalize_vless_uri(raw, backend, transport="xhttp")
+                        replacement_links[server.id] = _replace_link_label(
+                            normalized, SubscriptionService.format_server_label(server, duplicate_name_keys),
+                        )
+                        continue
             pull_links[server.id] = await NodeControlService.build_subscription_uri(
                 session,
                 server,
@@ -712,6 +1000,8 @@ class SubscriptionService:
             )
 
         async def fetch_link(server: Server) -> str:
+            if server.id in replacement_links:
+                return replacement_links[server.id]
             # Hy2-picked location: emit a hysteria2:// link directly. xray-core
             # cannot speak Hy2, so this never goes through the agent's vless
             # /sub endpoint. Same auth (effective_uuid = device or sub UUID) as
@@ -754,8 +1044,33 @@ class SubscriptionService:
                 logger.error(f"Failed to fetch sub from server {server.id}: {exc}")
             return ""
 
-        links = await asyncio.gather(*(fetch_link(server) for server in servers))
-        return [(server, link) for server, link in zip(servers, links, strict=False) if link]
+        regular = [server for server in servers if server.id not in multi_entry_links]
+        links = await asyncio.gather(*(fetch_link(server) for server in regular))
+        regular_links = {server.id: [link] for server, link in zip(regular, links, strict=True)}
+        result_links = [
+            (server, link)
+            for server in servers
+            for link in multi_entry_links.get(server.id, regular_links.get(server.id, []))
+            if link
+        ]
+        if extra_routes and owner and not owner.is_banned:
+            ready_ids = {r.id for r in await advertisable_routes(session, {r.entry_server_id for r in extra_routes})}
+            for route in sorted(extra_routes, key=lambda r: r.id):
+                if route.id not in ready_ids or not await shared_public_source(session, route):
+                    continue
+                location = await additional_location_exit(session, route)
+                entry = await session.get(Server, route.entry_server_id)
+                if not entry or not location or any(n.id == location.id for n, _ in result_links):
+                    continue
+                link = await SubscriptionService._shared_cascade_link(
+                    session, entry, route, effective_uuid, SubscriptionService.format_server_label(location),
+                )
+                if link:
+                    result_links.append((location, link))
+            # Stable partition: keep the configured public order and the order
+            # of private entry profiles, with newly public exits before Preview.
+            result_links.sort(key=lambda pair: bool(pair[0].preview_only))
+        return result_links
 
     @staticmethod
     async def get_subscription_vless_links(
@@ -765,7 +1080,7 @@ class SubscriptionService:
         device_uuid: str | None = None,
     ) -> str:
         pairs = await SubscriptionService._collect_links(session, sub_token, profile, device_uuid)
-        links = [link for _, link in pairs]
+        links = [link for _, link in _display_pairs(pairs)]
         # Standalone diagnostic CDN entries are not published. Automatic CDN
         # fallback is available in the full Xray JSON, not in a flat link list.
         body = "\n".join(links)
@@ -808,7 +1123,7 @@ class SubscriptionService:
                 # WHOLE subscription back to the base64 link list so nothing is
                 # silently dropped (vless + hysteria2 both convert, so this is
                 # only a safety net).
-                body = "\n".join(lnk for _, lnk in pairs)
+                body = "\n".join(lnk for _, lnk in _display_pairs(pairs))
                 return "links", (base64.b64encode(body.encode("utf-8")).decode("utf-8") if body else "")
             configs.append((server, cfg))
         autoselect = SubscriptionService._build_autoselect_config(configs)
@@ -821,9 +1136,15 @@ class SubscriptionService:
         )
         if endpoints:
             every_cdn_outbound: list[dict] = []
+            # CDN inbounds authenticate the ordinary subscription/device UUID,
+            # never the credential of a user-routed cascade primary.
+            cdn_uuid = device_uuid
             for index, (server, cfg) in enumerate(configs):
-                client_id = cdn_service.client_id_of(cfg)
                 fallback_endpoints = [endpoint for endpoint in endpoints.get(server.id, []) if not endpoint.preview_only]
+                if fallback_endpoints and not cdn_uuid:
+                    subscription = await SubscriptionService.get_subscription_by_token(session, sub_token)
+                    cdn_uuid = subscription.client_uuid if subscription else None
+                client_id = cdn_uuid or cdn_service.client_id_of(cfg)
                 outbounds = [
                     cdn_service.build_outbound(
                         server,
@@ -838,6 +1159,7 @@ class SubscriptionService:
             if autoselect is not None:
                 autoselect = cdn_service.attach_fallback(autoselect, every_cdn_outbound)
 
+        plain_configs = [cfg for _, cfg in _display_pairs(zip((s for s, _ in configs), plain_configs, strict=True))]
         if autoselect is not None:
             # First, not last: it is the entry most users should take, and the
             # one that stops mattering the moment it is scrolled past.

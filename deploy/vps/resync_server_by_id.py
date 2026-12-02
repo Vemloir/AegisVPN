@@ -3,7 +3,7 @@ import sqlite3
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 DB_PATH = "/root/aegis/deploy/vps/data/bot/aegis.db"
 
@@ -40,7 +40,7 @@ def main() -> int:
 
     server = cur.execute(
         """
-        select id, name, agent_url, agent_token
+        select id, name, agent_url, agent_token, access_mode, control_mode
         from servers
         where id = ? and is_active = 1
         """,
@@ -49,20 +49,21 @@ def main() -> int:
     if server is None:
         raise SystemExit(f"active server not found: {server_id}")
 
-    subs = cur.execute(
-        """
-        select id, user_id, client_uuid
-        from subscriptions
-        where is_active = 1
-        order by id
-        """
-    ).fetchall()
+    if server["control_mode"] not in {"push", "observe"}:
+        raise SystemExit(f"server {server_id} is not in a legacy push mode")
 
-    created_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ")
+    query = "select id, user_id, client_uuid from subscriptions where is_active = 1"
+    if server["access_mode"] == "restricted":
+        query += " and user_id in (select user_id from server_access_grants where server_id = ?)"
+        subs = cur.execute(query + " order by id", (server_id,)).fetchall()
+    else:
+        subs = cur.execute(query + " order by id").fetchall()
+
+    created_at = datetime.now(UTC).replace(tzinfo=None).isoformat(sep=" ")
     ok_count = 0
     for sub in subs:
         email = f"user_{sub['user_id']}_sub_{sub['id']}"
-        status, body = post_json(
+        status, _body = post_json(
             f"{server['agent_url'].rstrip('/')}/client/add",
             server["agent_token"],
             {"uuid": sub["client_uuid"], "email": email, "expire_ms": 0},
@@ -91,10 +92,7 @@ def main() -> int:
             (sub["id"], server["id"], is_synced, created_at),
         )
         if not is_synced:
-            print(
-                f"failed sub={sub['id']} uuid={sub['client_uuid']} "
-                f"status={status} body={body[:160]!r}"
-            )
+            print(f"failed subscription sync: status={status}")
 
     conn.commit()
     print(f"server={server['id']} name={server['name']} synced={ok_count}/{len(subs)}")

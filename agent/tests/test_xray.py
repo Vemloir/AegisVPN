@@ -131,6 +131,31 @@ def test_parse_online_users_empty_or_garbage():
     assert _parse_online_users(b"{}") == []
 
 
+async def test_online_identities_excludes_cascade_service_and_keeps_route_aliases(monkeypatch):
+    raw = (
+        b'{"users": ['
+        b'"user>>>user_1_sub_1>>>online",'
+        b'"user>>>user_1_sub_1_cdn>>>online",'
+        b'"user>>>route_5_user_1_sub_1>>>online",'
+        b'"user>>>route_6_user_2_sub_2_dev_3>>>online",'
+        b'"user>>>cascade_route_5_entry_1>>>online",'
+        b'"user>>>cascade_route_5_entry_1_cdn>>>online"'
+        b"]}"
+    )
+
+    async def fake_run(*_args, **_kwargs):
+        return 0, raw, b""
+
+    monkeypatch.setattr(xray, "_run_process", fake_run)
+
+    assert await xray.get_online_identities() == [
+        "user_1_sub_1",
+        "route_5_user_1_sub_1",
+        "route_6_user_2_sub_2_dev_3",
+    ]
+    assert await xray.get_online_emails() == ["user_1_sub_1", "user_2_sub_2_dev_3"]
+
+
 async def test_run_process_kills_and_reaps_after_timeout(monkeypatch):
     class HangingProcess:
         returncode = None

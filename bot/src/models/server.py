@@ -18,6 +18,9 @@ class Server(Base):
     name: Mapped[str] = mapped_column(String(255))
     flag: Mapped[str] = mapped_column(String(10))
     host: Mapped[str] = mapped_column(String(255))
+    # The first address overrides only the public XHTTP endpoint in subscriptions.
+    # NULL retains the normal host; management and cascade hops still use host.
+    xhttp_ipv4_pool: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     port: Mapped[int] = mapped_column(Integer)
     public_key: Mapped[str] = mapped_column(String(255))
     short_id: Mapped[str] = mapped_column(String(255))

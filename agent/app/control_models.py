@@ -11,6 +11,16 @@ class DesiredClient(BaseModel):
     expire_ms: int | None = Field(ge=0)
 
 
+class DesiredScopedClient(BaseModel):
+    # A separate kind makes an older agent reject this snapshot rather than
+    # silently install the client on every inbound.
+    kind: Literal["scoped_client"]
+    uuid: str
+    email: str
+    expire_ms: int | None = Field(ge=0)
+    inbound_tags: list[str] = Field(min_length=1)
+
+
 class DesiredConnLimit(BaseModel):
     kind: Literal["conn_limit"]
     user_id: int
@@ -73,7 +83,13 @@ class DesiredGeminiAdminProxy(BaseModel):
 
 
 DesiredItem = Annotated[
-    DesiredClient | DesiredConnLimit | DesiredCascadeService | DesiredCascadeRoute | DesiredGeminiPolicy | DesiredGeminiAdminProxy,
+    DesiredClient
+    | DesiredScopedClient
+    | DesiredConnLimit
+    | DesiredCascadeService
+    | DesiredCascadeRoute
+    | DesiredGeminiPolicy
+    | DesiredGeminiAdminProxy,
     Field(discriminator="kind"),
 ]
 

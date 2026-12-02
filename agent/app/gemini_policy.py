@@ -1,10 +1,11 @@
 """Explicit admin Gemini policy. No policy means preserve the node's legacy setup."""
 
-import copy
 import ipaddress
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from .xray_config import copy_routing_config
 
 POLICY_PATH = Path("/data/node-control/gemini-policy.json")
 DOT_PORT = 18553
@@ -107,15 +108,15 @@ def apply_policy(config: dict, value: dict | None) -> bool:
     if value is None:
         return False
     policy = validate_policy(value)
-    candidate = copy.deepcopy(config)
+    candidate = copy_routing_config(config)
     outbounds = candidate.setdefault("outbounds", [])
     if policy["mode"] == "warp" and not any(
         o.get("tag") == "warp" and o.get("protocol") == "wireguard" for o in outbounds
     ):
         raise ValueError("WARP is not configured on this node")
     rules = candidate.setdefault("routing", {}).setdefault("rules", [])
-    dns = candidate.setdefault("dns", {})
-    servers = dns.setdefault("servers", [])
+    dns = candidate["dns"] = config.get("dns", {}).copy()
+    servers = dns["servers"] = dns.get("servers", []).copy()
 
     def managed(entry, key):
         return entry.get("ruleTag") != "gemini-admin-proxy" and "domain:gemini.google.com" in entry.get(key, [])
@@ -163,10 +164,19 @@ def apply_policy(config: dict, value: dict | None) -> bool:
         {"type": "field", "network": "udp", "domain": domains, "outboundTag": "block"},
         {"type": "field", "domain": domains, "outboundTag": "gemini"},
     ]
-    for inbound in candidate.get("inbounds", []):
+    inbounds = config.get("inbounds", [])
+    updated_inbounds = None
+    for index, inbound in enumerate(inbounds):
         sniffing = inbound.get("sniffing") or {}
-        if "tls" in sniffing.get("destOverride", []) and not sniffing.get("routeOnly"):
-            sniffing["destOverride"] = list(dict.fromkeys([*sniffing["destOverride"], "quic"]))
+        overrides = sniffing.get("destOverride", [])
+        if "tls" in overrides and not sniffing.get("routeOnly"):
+            normalized = list(dict.fromkeys([*overrides, "quic"]))
+            if normalized != overrides:
+                if updated_inbounds is None:
+                    updated_inbounds = inbounds.copy()
+                updated_inbounds[index] = {**inbound, "sniffing": {**sniffing, "destOverride": normalized}}
+    if updated_inbounds is not None:
+        candidate["inbounds"] = updated_inbounds
     if candidate == config:
         return False
     config.clear()

@@ -6,8 +6,6 @@ module owns the gate message, the single "Принять" button, the accept
 callback, and resolving both Telegraph URLs.
 """
 
-from pathlib import Path
-
 from aiogram import F, Router, html
 from aiogram.filters import Command
 from aiogram.types import (
@@ -18,6 +16,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
+from src.core.terms import load_privacy_text, load_tos_text
 from src.services import UserService, get_user_language, t
 from src.services.telegraph import get_privacy_url, get_tos_url
 
@@ -34,29 +33,10 @@ SUPPORT_URL = "https://t.me/AegisVPNsupportBot"
 # user in automatically from the initData Telegram passes.
 SITE_URL = "https://aegisvpn.org"
 
-_DOCS_DIR = Path(__file__).resolve().parents[2] / "privacy"
-
 # The Terms of Service is a single Russian legal document (public offer). There
 # is no separate EN file, so the ToS URL is the same RU page for every UI
 # language; only the link label is localized.
 _TOS_TITLE = "Пользовательское соглашение AegisVPN"
-
-
-def _load_doc(name: str) -> str:
-    try:
-        return (_DOCS_DIR / name).read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-
-def load_privacy_text(language: str) -> str:
-    lang = language if language in ("ru", "en") else "ru"
-    text = _load_doc(f"privacy_{lang}.md")
-    return text or "Privacy policy is currently unavailable."
-
-
-def load_tos_text() -> str:
-    return _load_doc("tos_ru.md") or "Пользовательское соглашение временно недоступно."
 
 
 async def resolve_privacy_url(language: str) -> str | None:

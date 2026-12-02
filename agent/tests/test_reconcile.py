@@ -118,6 +118,120 @@ async def _patch_runtime(monkeypatch, tmp_path):
     return config_path, additions, removals, events
 
 
+async def test_preapplied_handoff_rejects_drift_without_changes_or_ack(monkeypatch, tmp_path):
+    path, adds, removals, events = await _patch_runtime(monkeypatch, tmp_path)
+    initial = path.read_bytes()
+    monkeypatch.setattr(xray.settings, "xray_preapplied_through_generation", 8)
+    monkeypatch.setattr(reconcile, "reload_xray", lambda: pytest.fail("must not reload"))
+    with pytest.raises(reconcile.ReconcileError, match="preapplied"):
+        await reconcile.reconcile_snapshot(_snapshot(), observe=False)
+    assert path.read_bytes() == initial and not adds and not removals and not events
+    assert reconcile.load_applied_state().generation == 0
+
+
+async def test_preapplied_handoff_records_new_generation_without_live_delta(monkeypatch, tmp_path):
+    path, adds, removals, _ = await _patch_runtime(monkeypatch, tmp_path)
+    snapshot = _snapshot()
+    await reconcile.reconcile_snapshot(snapshot, observe=False)
+    initial = path.read_bytes()
+    adds.clear()
+    removals.clear()
+    monkeypatch.setattr(xray.settings, "xray_preapplied_through_generation", 9)
+    monkeypatch.setattr(reconcile, "reload_xray", lambda: pytest.fail("must not reload"))
+    await reconcile.reconcile_snapshot(snapshot.model_copy(update={"generation": 9}), observe=False)
+    assert path.read_bytes() == initial and not adds and not removals
+    assert reconcile.load_applied_state().generation == 9
+
+
+async def test_hot_managed_cascade_withdrawal_does_not_reload_after_ack(monkeypatch, tmp_path):
+    path, adds, removals, _ = await _patch_runtime(monkeypatch, tmp_path)
+    snapshot = _snapshot()
+    await reconcile.reconcile_snapshot(snapshot, observe=False)
+    adds.clear()
+    removals.clear()
+    installed = json.loads(path.read_bytes())
+    installed["outbounds"] = [{"tag": "cascade-9-exit-0", "protocol": "vless"}]
+    installed["routing"] = {"rules": [{"inboundTag": ["vless-xhttp"], "outboundTag": "cascade-9-exit-0"}]}
+    path.write_text(json.dumps(installed))
+    monkeypatch.setattr(xray.settings, "xray_preapplied_through_generation", 8)
+    monkeypatch.setattr(xray.settings, "xray_require_live_cascade_updates", True)
+    monkeypatch.setattr(reconcile, "reload_xray", lambda: pytest.fail("must not reload"))
+    with pytest.raises(reconcile.ReconcileError, match="cascade topology change requires live apply"):
+        await reconcile.reconcile_snapshot(snapshot.model_copy(update={"generation": 9}), observe=False)
+    assert json.loads(path.read_bytes()) == installed and not adds and not removals
+    assert reconcile.load_applied_state().generation == 8
+
+
+async def test_scoped_clients_never_authenticate_on_private_cascade_inbounds(monkeypatch, tmp_path):
+    config_path, additions, _, _ = await _patch_runtime(monkeypatch, tmp_path)
+    tags = ["vless-in", "vless-in-notes"]
+    monkeypatch.setattr(xray.settings, "cascade_entry_tags", tuple(tags))
+    config_path.write_text(json.dumps({
+        "inbounds": [
+            {"tag": tag, "listen": "127.0.0.1", "port": 14443 + i, "protocol": "vless",
+             "settings": {"clients": []}, "streamSettings": {
+                 "network": "xhttp", "security": "reality", "realitySettings": {"serverNames": [f"n{i}.example.test"]},
+                 "sockopt": {"acceptProxyProtocol": True},
+             }} for i, tag in enumerate(tags)
+        ],
+        "outbounds": [{"tag": "block", "protocol": "blackhole"}],
+        "routing": {"rules": [{"type": "field", "outboundTag": "block", "inboundTag": tags,
+                               "ruleTag": "cascade-entry-default-deny"}]},
+    }))
+    items = [
+        {"kind": "client", "uuid": "owner", "email": "user_1_sub_1", "expire_ms": None},
+        {"kind": "scoped_client", "uuid": "subscriber", "email": "user_2_sub_2", "expire_ms": None,
+         "inbound_tags": ["vless-in-notes"]},
+    ]
+    def snapshot():
+        return DesiredSnapshot(schema_version=2, generation=8, digest="8" * 64, items=items)
+
+    await reconcile.reconcile_snapshot(snapshot(), observe=False)
+    inbounds = json.loads(config_path.read_text())["inbounds"]
+    assert [[client["id"] for client in inbound["settings"]["clients"]] for inbound in inbounds] == [
+        ["owner"], ["owner", "subscriber"],
+    ]
+    assert [(tag, record["id"]) for tag, record in additions if record["id"] == "subscriber"] == [
+        ("vless-in-notes", "subscriber"),
+    ]
+    before = config_path.read_bytes()
+    items[1]["inbound_tags"] = ["incorrect-tag"]
+    with pytest.raises(reconcile.ReconcileError, match="invalid scoped client inbound"):
+        await reconcile.reconcile_snapshot(snapshot(), observe=False)
+    assert config_path.read_bytes() == before
+
+
+async def test_policy_rollback_keeps_prechange_clients_and_sniffing(monkeypatch, tmp_path):
+    config_path, additions, removals, _events = await _patch_runtime(monkeypatch, tmp_path)
+    before = _config()
+    before["inbounds"][0]["sniffing"] = {"enabled": True, "destOverride": ["tls"]}
+    config_path.write_text(json.dumps(before))
+    snapshot = _snapshot()
+    snapshot = DesiredSnapshot(
+        generation=snapshot.generation,
+        digest=snapshot.digest,
+        items=[
+            *snapshot.items,
+            {"kind": "gemini_policy", "policy": {"mode": "dns", "resolver": "https://example.com/dns-query"}},
+        ],
+    )
+    monkeypatch.setattr(reconcile.gemini_policy, "load_policy", lambda: None)
+    monkeypatch.setattr(reconcile.gemini_admin_proxy, "load_selection", lambda: ([], None))
+
+    async def reject(candidate, original, *_args):
+        assert original == before
+        inbound = candidate["inbounds"][0]
+        assert inbound["sniffing"]["destOverride"] == ["tls", "quic"]
+        assert {record["id"] for record in inbound["settings"]["clients"]} == {"keep", "new-device"}
+        raise reconcile.ReconcileError("test reload failure")
+
+    monkeypatch.setattr(reconcile, "_install_gemini_config", reject)
+    with pytest.raises(reconcile.ReconcileError, match="test reload failure"):
+        await reconcile.reconcile_snapshot(snapshot, observe=False)
+    assert json.loads(config_path.read_text()) == before
+    assert not additions and not removals
+
+
 async def test_reconcile_applies_exact_state_and_is_idempotent(monkeypatch, tmp_path):
     config_path, additions, removals, events = await _patch_runtime(
         monkeypatch,

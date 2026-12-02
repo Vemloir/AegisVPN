@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Compare system journals — Linux and Network Notes</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><nav><a href="/">Back to notes</a></nav><h1>Compare system journals</h1>
+<p>Check clock synchronization before lining up events. Export timestamps in UTC and take a small window around the event rather than the whole journal.</p>
+<pre><code>timedatectl status
+journalctl --utc --since '-5 minutes' --no-pager</code></pre>
+<p>Add <code>-u name.service</code> if you know which systemd service handled the request. Record what you did and when before drawing conclusions from repeating messages.</p>
+<p>Review logs before sharing them. A few relevant lines are usually enough, and full logs can expose credentials or personal data.</p>
+</main></body></html>

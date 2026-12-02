@@ -715,8 +715,10 @@ async def _check_one(
         if server.control_last_error:
             reasons.append(f"control error={server.control_last_error}")
         if telemetry is not None:
-            online = (telemetry.payload or {}).get("online_emails")
-            if isinstance(online, list):
+            from src.services.cascade_service import subscriber_online_emails
+
+            online = subscriber_online_emails((telemetry.payload or {}).get("online_emails"))
+            if online is not None:
                 clients = len(online)
         agent_ok = not reasons
     else:

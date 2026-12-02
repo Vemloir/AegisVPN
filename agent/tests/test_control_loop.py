@@ -370,7 +370,7 @@ async def test_telemetry_carries_safe_and_fast_subscription_templates(monkeypatc
             ]
         }
 
-    monkeypatch.setattr(loop_module, "get_online_emails", empty_list)
+    monkeypatch.setattr(loop_module, "get_online_identities", empty_list)
     monkeypatch.setattr(loop_module.hysteria, "online", empty_list)
     monkeypatch.setattr(loop_module, "query_traffic_stats", empty_dict)
     monkeypatch.setattr(loop_module.hysteria, "traffic", empty_dict)
@@ -405,7 +405,7 @@ async def test_telemetry_collects_independent_sources_concurrently(monkeypatch):
     async def empty_config():
         return {"inbounds": []}
 
-    monkeypatch.setattr(loop_module, "get_online_emails", empty_source)
+    monkeypatch.setattr(loop_module, "get_online_identities", empty_source)
     monkeypatch.setattr(loop_module.hysteria, "online", empty_source)
     monkeypatch.setattr(loop_module, "query_traffic_stats", empty_source)
     monkeypatch.setattr(loop_module.hysteria, "traffic", empty_source)
@@ -438,7 +438,7 @@ async def test_telemetry_caches_subscription_templates_until_config_changes(monk
     class Stat:
         st_mtime_ns = 123
 
-    monkeypatch.setattr(loop_module, "get_online_emails", empty_list)
+    monkeypatch.setattr(loop_module, "get_online_identities", empty_list)
     monkeypatch.setattr(loop_module.hysteria, "online", empty_list)
     monkeypatch.setattr(loop_module, "query_traffic_stats", empty_dict)
     monkeypatch.setattr(loop_module.hysteria, "traffic", empty_dict)
@@ -456,3 +456,108 @@ async def test_telemetry_caches_subscription_templates_until_config_changes(monk
     await loop_module._build_telemetry(None)
 
     assert config_reads == 1
+
+
+async def test_tagged_cascade_templates_advertise_public_443_not_internal_ports(monkeypatch, tmp_path):
+    path = tmp_path / "xray.json"
+    path.write_text("{}")
+    monkeypatch.setattr(loop_module.settings, "xray_config_path", str(path))
+    monkeypatch.setattr(loop_module.settings, "host_ip", "203.0.113.12")
+    monkeypatch.setattr(loop_module.settings, "cascade_entry_tags", ("de", "us", "unsafe"))
+
+    def inbound(tag, port, address):
+        return {
+            "tag": tag, "protocol": "vless", "listen": address, "port": port,
+            "streamSettings": {
+                "network": "xhttp", "security": "reality",
+                "realitySettings": {"serverNames": [tag + ".example.com"]},
+                "xhttpSettings": {"path": "/" + tag},
+                "sockopt": {"acceptProxyProtocol": True},
+            },
+        }
+
+    async def config():
+        return {"inbounds": [
+            inbound("de", 14443, "127.0.0.1"),
+            inbound("us", 14444, "127.0.0.1"),
+            inbound("unsafe", 14445, "0.0.0.0"),
+        ]}
+
+    monkeypatch.setattr(loop_module, "get_xray_config", config)
+    rows = await loop_module._subscription_templates()
+    tagged = [r for r in rows if r["profile"] == "cascade"]
+    assert [r["inbound_tag"] for r in tagged] == ["de", "us"]
+    for r in tagged:
+        assert (r["host"], r["port"]) == ("203.0.113.12", 443)
+        assert dict(r["query"])["path"] == "/" + r["inbound_tag"]
+
+
+async def test_telemetry_emits_online_by_route_on_cascade_entry(monkeypatch):
+    async def online_identities():
+        return [
+            "user_1_sub_1",
+            "route_5_user_1_sub_1",
+            "route_5_user_2_sub_2_dev_3",
+            "route_6_user_3_sub_3",
+        ]
+
+    async def empty_list():
+        return []
+
+    async def empty_dict():
+        return {}
+
+    async def empty_config():
+        return {"inbounds": []}
+
+    monkeypatch.setattr(loop_module.settings, "cascade_entry_tags", ("vless-in-notes", "vless-in-notes-shared"))
+    monkeypatch.setattr(loop_module, "get_online_identities", online_identities)
+    monkeypatch.setattr(loop_module.hysteria, "online", empty_list)
+    monkeypatch.setattr(loop_module, "query_traffic_stats", empty_dict)
+    monkeypatch.setattr(loop_module.hysteria, "traffic", empty_dict)
+    monkeypatch.setattr(loop_module, "get_xray_config", empty_config)
+    monkeypatch.setattr(
+        loop_module,
+        "load_applied_state",
+        lambda: AppliedState(generation=1, digest="1" * 64),
+    )
+
+    payload = await loop_module._build_telemetry(None)
+
+    assert payload["online_emails"] == ["user_1_sub_1", "user_2_sub_2_dev_3", "user_3_sub_3"]
+    assert payload["online_by_route"] == {
+        "5": ["user_1_sub_1", "user_2_sub_2_dev_3"],
+        "6": ["user_3_sub_3"],
+        "default": ["user_1_sub_1"],
+    }
+
+
+async def test_telemetry_emits_empty_online_by_route_on_idle_cascade_entry_and_omits_on_plain_node(monkeypatch):
+    async def empty_list():
+        return []
+
+    async def empty_dict():
+        return {}
+
+    async def empty_config():
+        return {"inbounds": []}
+
+    monkeypatch.setattr(loop_module, "get_online_identities", empty_list)
+    monkeypatch.setattr(loop_module.hysteria, "online", empty_list)
+    monkeypatch.setattr(loop_module, "query_traffic_stats", empty_dict)
+    monkeypatch.setattr(loop_module.hysteria, "traffic", empty_dict)
+    monkeypatch.setattr(loop_module, "get_xray_config", empty_config)
+    monkeypatch.setattr(
+        loop_module,
+        "load_applied_state",
+        lambda: AppliedState(generation=1, digest="1" * 64),
+    )
+
+    monkeypatch.setattr(loop_module.settings, "cascade_entry_tags", ())
+    monkeypatch.setattr(loop_module.settings, "cascade_direct_entry", False)
+    plain_payload = await loop_module._build_telemetry(None)
+    assert "online_by_route" not in plain_payload
+
+    monkeypatch.setattr(loop_module.settings, "cascade_direct_entry", True)
+    entry_payload = await loop_module._build_telemetry(None)
+    assert entry_payload["online_by_route"] == {}

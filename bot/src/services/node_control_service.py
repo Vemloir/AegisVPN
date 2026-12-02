@@ -21,7 +21,10 @@ class NodeControlService:
         session: AsyncSession,
         server_ids: set[int],
     ) -> None:
-        for server_id in sorted(server_ids):
+        from src.services.cascade_service import cascade_subscription_routes
+
+        dependent = await cascade_subscription_routes(session, server_ids)
+        for server_id in sorted(server_ids | {route.entry_server_id for route in dependent}):
             server = await session.get(Server, server_id)
             if server is None or not NodeControlService.publishes_for(server):
                 continue
@@ -48,17 +51,23 @@ class NodeControlService:
         client_uuid: str,
         *,
         profile: str,
+        inbound_tag: str | None = None,
     ) -> str | None:
+        if (profile == "cascade") != (inbound_tag is not None):
+            return None
         telemetry = await NodeControlService.telemetry_for(session, server.id)
         templates = (telemetry or {}).get("subscription_templates")
         if not isinstance(templates, list):
             return None
-        template = next(
-            (item for item in templates if isinstance(item, dict) and item.get("profile") == profile),
-            None,
-        )
-        if template is None:
+        matching = [
+            item for item in templates
+            if isinstance(item, dict)
+            and item.get("profile") == profile
+            and (inbound_tag is None or item.get("inbound_tag") == inbound_tag)
+        ]
+        if not matching or (inbound_tag is not None and len(matching) != 1):
             return None
+        template = matching[0]
 
         host = template.get("host")
         port = template.get("port")
@@ -100,4 +109,11 @@ class NodeControlService:
                 return None
             query_pairs.append((pair[0], pair[1]))
 
+        if inbound_tag is not None:
+            params = dict(query_pairs)
+            if (
+                port != 443 or host != server.host or params.get("type") != "xhttp"
+                or params.get("security") != "reality" or not params.get("sni") or not params.get("path")
+            ):
+                return None
         return f"vless://{client_uuid}@{host}:{port}?{urlencode(query_pairs)}#{quote(host, safe='')}"

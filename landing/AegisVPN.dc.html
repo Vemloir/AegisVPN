@@ -1,0 +1,1128 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<meta name="ext-resource-dependency" content="https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json" data-resource-id="worldAtlas" />
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<style>
+  body{ margin:0; }
+  *{ -webkit-font-smoothing:antialiased; box-sizing:border-box; }
+  ::selection{ background:#CC785C; color:#fff; }
+  @keyframes vpnSpin{ to{ transform:rotate(360deg); } }
+</style>
+</helmet>
+<div style="--bg:#F3F1EA; --bgAlt:#ECE8DD; --ink:#1C1B19; --muted:#56524B; --muted2:#8A857B; --faint:#9A958B; --hair:#E4E0D6; --hair2:#DFDBD0; --hair3:#D7D2C5; --accent:#C2613D; --accentSoft:#CC785C; --btn:#1A1A1A; --btnHover:#38322D; --btnText:#ffffff; --card:#FBFAF6; --seg:#E0DBCF; --segActive:#FBFAF6; --codeBg:#EDE9DF; --rowHover:#EDE9DF; --headerBg:rgba(243,241,234,.82); --logoBg:#1A1A1A; --logoText:#ffffff; font-family:'Onest',-apple-system,sans-serif; color:var(--ink); background:var(--bg); overflow-x:hidden; transition:background .4s ease, color .4s ease; {{ themeVars }}">
+
+  <template id="__bundler_thumbnail" data-bg-color="#F3F1EA">
+    <svg viewBox="0 0 1200 800" xmlns="http://www.w3.org/2000/svg">
+      <rect width="1200" height="800" fill="#F3F1EA"></rect>
+      <circle cx="600" cy="640" r="280" fill="#E4DFD2"></circle>
+      <path d="M470 560 q60 -40 130 -30 q70 10 130 40" fill="none" stroke="#CC785C" stroke-width="22" stroke-linecap="round"></path>
+      <circle cx="600" cy="560" r="34" fill="#CC785C"></circle>
+      <text x="600" y="330" font-family="Georgia, serif" font-size="92" fill="#1C1B19" text-anchor="middle">AegisVPN</text>
+    </svg>
+  </template>
+
+  <!-- ===================== HEADER ===================== -->
+  <header style="position:sticky; top:0; z-index:60; background:var(--headerBg); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--hair); transition:background .4s ease, border-color .4s ease;">
+    <div style="max-width:1180px; margin:0 auto; padding:15px clamp(16px,4vw,28px); display:flex; align-items:center; justify-content:space-between; gap:24px;">
+      <a href="#top" style="display:flex; align-items:center; text-decoration:none; color:inherit;">
+        <span style="font-weight:600; font-size:18px; letter-spacing:-.015em;">AegisVPN</span>
+      </a>
+      <sc-if value="{{ isDesktop }}" hint-placeholder-val="{{ true }}">
+        <nav style="display:flex; align-items:center; gap:22px; font-size:14.5px; color:var(--muted); flex-shrink:0;">
+          <a href="#features" style="color:inherit; text-decoration:none; white-space:nowrap;" style-hover="color:var(--ink);">{{ t.nav_features }}</a>
+          <a href="#security" style="color:inherit; text-decoration:none; white-space:nowrap;" style-hover="color:var(--ink);">{{ t.nav_security }}</a>
+          <a href="#servers" style="color:inherit; text-decoration:none; white-space:nowrap;" style-hover="color:var(--ink);">{{ t.nav_servers }}</a>
+          <a href="#pricing" style="color:inherit; text-decoration:none; white-space:nowrap;" style-hover="color:var(--ink);">{{ t.nav_pricing }}</a>
+        </nav>
+      </sc-if>
+      <sc-if value="{{ isDesktop }}" hint-placeholder-val="{{ true }}">
+        <div style="display:flex; align-items:center; gap:10px; flex-shrink:0;">
+          <button onClick="{{ toggleTheme }}" aria-label="Theme" style="display:flex; align-items:center; justify-content:center; flex-shrink:0; width:34px; height:34px; border:1px solid var(--hair2); border-radius:999px; background:transparent; cursor:pointer; color:var(--ink); padding:0;" style-hover="background:var(--bgAlt);">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.2"></circle><path d="M12 3.8 a8.2 8.2 0 0 0 0 16.4 z" fill="currentColor" stroke="none"></path></svg>
+          </button>
+          <div style="display:flex; border:1px solid var(--hair2); border-radius:999px; overflow:hidden; flex-shrink:0;">
+            <button onClick="{{ setRu }}" style="{{ ruBtnStyle }}">RU</button>
+            <button onClick="{{ setEn }}" style="{{ enBtnStyle }}">EN</button>
+          </div>
+          <sc-if value="{{ isLoggedIn }}" hint-placeholder-val="{{ false }}">
+            <button onClick="{{ openAccount }}" aria-label="Account" style="{{ avatarStyle }}">{{ userInitial }}</button>
+          </sc-if>
+          <sc-if value="{{ isLoggedOut }}" hint-placeholder-val="{{ true }}">
+            <button onClick="{{ openAuth }}" style="{{ loginBtnStyle }}white-space:nowrap;flex-shrink:0;">{{ t.auth_login }}</button>
+          </sc-if>
+        </div>
+      </sc-if>
+      <sc-if value="{{ isMobile }}" hint-placeholder-val="{{ false }}">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <sc-if value="{{ isLoggedIn }}" hint-placeholder-val="{{ false }}">
+            <button onClick="{{ openAccount }}" aria-label="Account" style="{{ avatarStyle }}">{{ userInitial }}</button>
+          </sc-if>
+          <button onClick="{{ toggleMobileMenu }}" aria-label="Menu" style="display:flex; align-items:center; justify-content:center; width:40px; height:40px; border:1px solid var(--hair2); border-radius:12px; background:transparent; cursor:pointer; color:var(--ink); padding:0;" style-hover="background:var(--bgAlt);">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"></path></svg>
+          </button>
+        </div>
+      </sc-if>
+    </div>
+  </header>
+
+  <!-- ===================== MOBILE MENU ===================== -->
+  <sc-if value="{{ mobileMenuOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="position:fixed; inset:0; z-index:100; background:var(--bg);">
+      <div style="height:100%; overflow-y:auto; padding:20px 24px 32px; display:flex; flex-direction:column;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:32px;">
+          <span style="font-weight:600; font-size:18px; letter-spacing:-.015em; color:var(--ink);">AegisVPN</span>
+          <button onClick="{{ closeMobileMenu }}" aria-label="Close" style="display:flex; align-items:center; justify-content:center; width:40px; height:40px; border:1px solid var(--hair2); border-radius:12px; background:transparent; color:var(--ink); font-size:22px; line-height:1; cursor:pointer;" style-hover="background:var(--bgAlt);">&times;</button>
+        </div>
+        <nav style="display:flex; flex-direction:column; gap:4px; margin-bottom:28px;">
+          <a href="#features" onClick="{{ closeMobileMenu }}" style="padding:14px 4px; font-size:22px; font-family:'Newsreader',serif; font-weight:500; color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hair2);">{{ t.nav_features }}</a>
+          <a href="#security" onClick="{{ closeMobileMenu }}" style="padding:14px 4px; font-size:22px; font-family:'Newsreader',serif; font-weight:500; color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hair2);">{{ t.nav_security }}</a>
+          <a href="#servers" onClick="{{ closeMobileMenu }}" style="padding:14px 4px; font-size:22px; font-family:'Newsreader',serif; font-weight:500; color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hair2);">{{ t.nav_servers }}</a>
+          <a href="#pricing" onClick="{{ closeMobileMenu }}" style="padding:14px 4px; font-size:22px; font-family:'Newsreader',serif; font-weight:500; color:var(--ink); text-decoration:none;">{{ t.nav_pricing }}</a>
+        </nav>
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:20px;">
+          <button onClick="{{ toggleTheme }}" aria-label="Theme" style="display:flex; align-items:center; justify-content:center; flex-shrink:0; width:40px; height:40px; border:1px solid var(--hair2); border-radius:12px; background:transparent; cursor:pointer; color:var(--ink); padding:0;">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.2"></circle><path d="M12 3.8 a8.2 8.2 0 0 0 0 16.4 z" fill="currentColor" stroke="none"></path></svg>
+          </button>
+          <div style="display:flex; flex:1; border:1px solid var(--hair2); border-radius:12px; overflow:hidden;">
+            <button onClick="{{ setRu }}" style="{{ ruBtnStyleLg }}">RU</button>
+            <button onClick="{{ setEn }}" style="{{ enBtnStyleLg }}">EN</button>
+          </div>
+        </div>
+        <sc-if value="{{ isLoggedOut }}" hint-placeholder-val="{{ true }}">
+          <button onClick="{{ mobileOpenAuth }}" style="width:100%; border:1px solid var(--hair2); background:transparent; color:var(--ink); font-size:15.5px; font-weight:500; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit; margin-bottom:12px;">{{ t.auth_login }}</button>
+        </sc-if>
+        <sc-if value="{{ isLoggedIn }}" hint-placeholder-val="{{ false }}">
+          <button onClick="{{ mobileOpenAccount }}" style="width:100%; border:1px solid var(--hair2); background:transparent; color:var(--ink); font-size:15.5px; font-weight:500; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit; margin-bottom:12px;">{{ userLabel }}</button>
+        </sc-if>
+        <a href="#pricing" onClick="{{ closeMobileMenu }}" style="display:flex; align-items:center; justify-content:center; width:100%; background:var(--btn); color:var(--btnText); font-size:15.5px; font-weight:500; padding:14px; border-radius:12px; text-decoration:none; margin-top:auto;">{{ t.hero_pay_site }}</a>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ===================== HERO ===================== -->
+  <section id="top" style="max-width:1180px; margin:0 auto; padding:clamp(48px,10vw,84px) clamp(16px,4.5vw,28px) clamp(32px,6vw,48px);">
+    <div style="{{ heroGridStyle }}">
+      <div style="min-width:0;">
+        <div style="display:inline-flex; align-items:center; gap:8px; font-size:13px; letter-spacing:.04em; text-transform:uppercase; color:var(--accent); font-weight:600; margin-bottom:24px;">
+          <span style="width:6px; height:6px; border-radius:50%; background:var(--accentSoft); display:inline-block;"></span>{{ t.hero_eyebrow }}
+        </div>
+        <h1 style="font-family:'Newsreader',serif; font-weight:500; font-size:clamp(40px,5.2vw,66px); line-height:1.03; letter-spacing:-.02em; margin:0 0 28px; color:var(--ink);">
+          {{ t.hero_l1 }}<br><span style="font-style:italic; color:var(--accent);">{{ t.hero_l2 }}</span>
+        </h1>
+        <div style="display:flex; align-items:center; gap:20px; flex-wrap:wrap;">
+          <a href="#pricing" style="display:inline-flex; align-items:center; gap:9px; background:var(--btn); color:var(--btnText); font-size:16px; font-weight:500; padding:14px 26px; border-radius:999px; text-decoration:none;" style-hover="background:var(--btnHover);">{{ t.hero_pay_site }}</a>
+          <a href="https://t.me/AegisEcoVPN_bot" target="_blank" rel="noopener" style="display:inline-flex; align-items:center; gap:7px; font-size:16px; font-weight:500; color:var(--ink); text-decoration:none; border-bottom:1px solid transparent; padding-bottom:2px;" style-hover="border-bottom-color:var(--ink);">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0M8.287 5.906q-1.168.486-4.666 2.01-.567.225-.595.442c-.03.243.275.339.69.47l.175.055c.408.133.958.288 1.243.294q.39.01.868-.32 3.269-2.206 3.374-2.23c.05-.012.12-.026.166.016s.042.12.037.141c-.03.129-1.227 1.241-1.846 1.817-.193.18-.33.307-.358.336a8 8 0 0 1-.188.186c-.38.366-.664.64.015 1.088.327.216.589.393.85.571.284.194.568.387.936.629q.14.092.27.187c.331.236.63.448.997.414.214-.02.435-.22.547-.82.265-1.417.786-4.486.906-5.751a1.4 1.4 0 0 0-.013-.315.34.34 0 0 0-.114-.217.53.53 0 0 0-.31-.093c-.3.005-.763.166-2.984 1.09"></path></svg>
+            {{ ctaTry }}
+          </a>
+        </div>
+      </div>
+      <div style="min-width:0; padding-bottom:6px;">
+        <p style="font-size:18px; line-height:1.62; color:var(--muted); margin:0 0 18px;">{{ t.hero_sub }}</p>
+        <div style="font-size:14px; color:var(--muted2); letter-spacing:.01em;">{{ t.hero_stats }}</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== GLOBE ===================== -->
+  <section style="position:relative; padding:0 0 clamp(48px,10vw,92px);">
+    <div style="position:relative; width:100%; min-height:clamp(360px,72vw,600px);">
+      <canvas ref="{{ globeRef }}" style="position:absolute; inset:0; width:100%; height:100%; z-index:0; -webkit-mask-image:linear-gradient(to bottom, #000 48%, transparent 96%); mask-image:linear-gradient(to bottom, #000 48%, transparent 96%);"></canvas>
+      <div style="position:relative; z-index:2; max-width:720px; margin:0 auto; padding:clamp(32px,9vw,48px) clamp(16px,4.5vw,28px) 0; text-align:center; pointer-events:none;">
+        <div style="font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); font-weight:600; margin-bottom:16px;">{{ t.globe_kicker }}</div>
+        <h2 style="font-family:'Newsreader',serif; font-weight:500; font-size:clamp(32px,4.4vw,52px); line-height:1.06; letter-spacing:-.02em; margin:0 0 16px; color:var(--ink);">{{ t.globe_title }}</h2>
+        <p style="font-size:17px; line-height:1.55; color:var(--muted); max-width:480px; margin:0 auto 24px;">{{ t.globe_sub }}</p>
+        <a href="#servers" style="pointer-events:auto; display:inline-flex; align-items:center; gap:7px; background:var(--card); color:var(--ink); border:1px solid var(--hair); font-size:15px; font-weight:500; padding:11px 22px; border-radius:999px; text-decoration:none;" style-hover="background:var(--bg);">{{ t.globe_cta }} <span style="color:var(--accent);">&rarr;</span></a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== PRICING ===================== -->
+  <section id="pricing" style="background:var(--bgAlt); transition:background .4s ease;">
+    <div style="max-width:1180px; margin:0 auto; padding:clamp(56px,10vw,96px) clamp(16px,4.5vw,28px);">
+      <div style="max-width:620px; margin:0 auto 52px; text-align:center;">
+        <div style="font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); font-weight:600; margin-bottom:18px;">{{ t.plan_kicker }}</div>
+        <h2 style="font-family:'Newsreader',serif; font-weight:500; font-size:clamp(32px,4vw,48px); line-height:1.08; letter-spacing:-.02em; margin:0 0 16px; color:var(--ink);">{{ t.plan_title }}</h2>
+        <p style="font-size:17px; line-height:1.58; color:var(--muted); margin:0 auto;">{{ t.plan_sub }}</p>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),340px)); gap:24px; align-items:stretch; justify-content:center; max-width:1060px; margin:0 auto;">
+        <sc-for list="{{ plans }}" as="p" hint-placeholder-count="3">
+          <div style="position:relative; display:flex; flex-direction:column; background:var(--card); border:1px solid var(--hair); border-radius:20px; padding:32px 28px;">
+            <sc-if value="{{ p.popular }}" hint-placeholder-val="{{ false }}">
+              <div style="position:absolute; inset:0; border:1.6px solid var(--accent); border-radius:20px; pointer-events:none;"></div>
+            </sc-if>
+            <sc-if value="{{ p.popular }}" hint-placeholder-val="{{ false }}">
+              <span style="position:absolute; top:-12px; left:28px; background:var(--accent); color:#fff; font-size:12px; font-weight:600; letter-spacing:.03em; padding:5px 13px; border-radius:999px;">{{ t.plan_badge }}</span>
+            </sc-if>
+            <h3 style="font-family:'Newsreader',serif; font-weight:500; font-size:23px; letter-spacing:-.01em; margin:0 0 16px; color:var(--ink);">{{ p.name }}</h3>
+            <div style="display:flex; align-items:baseline; gap:7px;">
+              <span style="font-family:'Newsreader',serif; font-size:46px; font-weight:500; letter-spacing:-.02em; line-height:1; color:var(--ink);">{{ p.totalText }}</span>
+            </div>
+            <div style="font-size:14px; color:var(--muted2); margin:8px 0 18px;">{{ p.perMoText }}</div>
+            <p style="font-size:14.5px; line-height:1.5; color:var(--muted); margin:0 0 24px; min-height:44px;">{{ p.desc }}</p>
+            <div style="border-top:1px solid var(--hair2); display:flex; flex-direction:column; margin-bottom:24px;">
+              <sc-for list="{{ p.rows }}" as="r" hint-placeholder-count="3">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 0; border-bottom:1px solid var(--hair2);">
+                  <span style="font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2);">{{ r.label }}</span>
+                  <span style="font-size:14px; font-weight:500; color:var(--ink);">{{ r.value }}</span>
+                </div>
+              </sc-for>
+            </div>
+            <button onClick="{{ p.onSelect }}" style="margin-top:auto; display:inline-flex; align-items:center; justify-content:center; gap:8px; background:var(--btn); color:var(--btnText); border:none; font-size:15px; font-weight:500; padding:13px 20px; border-radius:999px; cursor:pointer; font-family:inherit; width:100%;" style-hover="background:var(--btnHover);">{{ p.cta }} <span>&rarr;</span></button>
+          </div>
+        </sc-for>
+      </div>
+      <div style="text-align:center; font-size:13.5px; color:var(--faint); margin-top:32px;">{{ t.price_note }}</div>
+    </div>
+  </section>
+
+  <!-- ===================== FEATURES ===================== -->
+  <section id="features" style="max-width:1180px; margin:0 auto; padding:clamp(48px,9vw,84px) clamp(16px,4.5vw,28px) clamp(56px,10vw,96px);">
+    <div style="max-width:640px; margin-bottom:56px;">
+      <div style="font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); font-weight:600; margin-bottom:18px;">{{ t.feat_kicker }}</div>
+      <h2 style="font-family:'Newsreader',serif; font-weight:500; font-size:clamp(30px,3.6vw,44px); line-height:1.1; letter-spacing:-.02em; margin:0; color:var(--ink);">{{ t.feat_title }}</h2>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:0 56px;">
+      <sc-for list="{{ features }}" as="f" hint-placeholder-count="6">
+        <div style="padding:28px 0; border-top:1px solid var(--hair2);">
+          <div style="font-family:'Newsreader',serif; font-size:15px; color:var(--accent); margin-bottom:14px; font-variant-numeric:tabular-nums;">{{ f.num }}</div>
+          <h3 style="font-family:'Newsreader',serif; font-weight:500; font-size:21px; letter-spacing:-.01em; margin:0 0 9px; color:var(--ink);">{{ f.title }}</h3>
+          <p style="font-size:15.5px; line-height:1.58; color:var(--muted); margin:0;">{{ f.desc }}</p>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- ===================== SECURITY ===================== -->
+  <section id="security" style="background:var(--bgAlt); transition:background .4s ease;">
+    <div style="max-width:1180px; margin:0 auto; padding:clamp(56px,10vw,96px) clamp(16px,4.5vw,28px);">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:60px;">
+        <div>
+          <div style="font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); font-weight:600; margin-bottom:18px;">{{ t.sec_kicker }}</div>
+          <h2 style="font-family:'Newsreader',serif; font-weight:500; font-size:clamp(30px,3.6vw,46px); line-height:1.08; letter-spacing:-.02em; margin:0 0 22px; color:var(--ink);">{{ t.sec_title }}</h2>
+          <p style="font-size:17px; line-height:1.62; color:var(--muted); max-width:420px; margin:0;">{{ t.sec_sub }}</p>
+        </div>
+        <div style="display:flex; flex-direction:column;">
+          <sc-for list="{{ security }}" as="s" hint-placeholder-count="4">
+            <div style="padding:22px 0; border-top:1px solid var(--hair3); display:flex; gap:20px; align-items:flex-start;">
+              <span style="font-family:'Newsreader',serif; font-size:15px; color:var(--accent); min-width:46px; padding-top:2px;">{{ s.num }}</span>
+              <div>
+                <h3 style="font-weight:600; font-size:17px; margin:0 0 6px; letter-spacing:-.01em; color:var(--ink);">{{ s.title }}</h3>
+                <p style="font-size:15px; line-height:1.55; color:var(--muted); margin:0;">{{ s.desc }}</p>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== SERVERS ===================== -->
+  <section id="servers" style="max-width:1180px; margin:0 auto; padding:clamp(56px,10vw,96px) clamp(16px,4.5vw,28px);">
+    <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:24px; flex-wrap:wrap; margin-bottom:34px;">
+      <div style="max-width:560px;">
+        <div style="font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); font-weight:600; margin-bottom:18px;">{{ t.srv_kicker }}</div>
+        <h2 style="font-family:'Newsreader',serif; font-weight:500; font-size:clamp(30px,3.6vw,44px); line-height:1.1; letter-spacing:-.02em; margin:0 0 14px; color:var(--ink);">{{ t.srv_title }}</h2>
+        <p style="font-size:16.5px; line-height:1.58; color:var(--muted); margin:0;">{{ t.srv_sub }}</p>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <sc-for list="{{ regions }}" as="r" hint-placeholder-count="4">
+          <button onClick="{{ r.onSelect }}" style="{{ r.style }}">{{ r.label }}</button>
+        </sc-for>
+      </div>
+    </div>
+
+    <div style="border-top:1px solid var(--hair2);">
+      <sc-for list="{{ serverList }}" as="sv" hint-placeholder-count="5">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 14px; border-bottom:1px solid var(--hair2);">
+          <div style="display:flex; align-items:center; gap:16px; min-width:0;">
+            <span style="width:38px; height:38px; border-radius:10px; background:var(--codeBg); color:var(--muted); display:flex; align-items:center; justify-content:center; font-size:12.5px; font-weight:700; letter-spacing:.02em; flex-shrink:0;">{{ sv.code }}</span>
+            <div style="min-width:0;">
+              <div style="font-size:15.5px; font-weight:600; letter-spacing:-.01em; color:var(--ink);">{{ sv.name }}</div>
+              <div style="font-size:13.5px; color:var(--muted2);">{{ sv.city }}</div>
+            </div>
+          </div>
+          <span style="font-size:13.5px; color:var(--faint); min-width:62px; text-align:right;">{{ sv.regionLabel }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- ===================== AUTH MODAL ===================== -->
+  <sc-if value="{{ authOpen }}" hint-placeholder-val="{{ false }}">
+    <div onClick="{{ closeAuth }}" style="position:fixed; inset:0; z-index:120; background:rgba(18,16,12,.46); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; padding:clamp(12px,4vw,24px);">
+      <div onClick="{{ stopProp }}" style="position:relative; width:100%; max-width:420px; background:var(--bg); border:1px solid var(--hair); border-radius:22px; padding:clamp(24px,7vw,36px) clamp(20px,6vw,32px); box-shadow:0 40px 90px -34px rgba(0,0,0,.55); max-height:calc(100vh - 32px); overflow-y:auto;">
+        <button onClick="{{ closeAuth }}" aria-label="Close" style="position:absolute; top:18px; right:18px; width:32px; height:32px; border:none; background:transparent; color:var(--muted2); font-size:22px; line-height:1; cursor:pointer; border-radius:8px;" style-hover="background:var(--bgAlt);">&times;</button>
+
+        <sc-if value="{{ authChoose }}" hint-placeholder-val="{{ true }}">
+          <div>
+            <h3 style="font-family:'Newsreader',serif; font-weight:500; font-size:26px; letter-spacing:-.01em; margin:4px 0 10px; color:var(--ink);">{{ t.auth_title }}</h3>
+            <p style="font-size:14.5px; line-height:1.55; color:var(--muted); margin:0 0 26px;">{{ t.auth_sub }}</p>
+            <button onClick="{{ chooseTelegram }}" style="display:flex; align-items:center; justify-content:center; gap:10px; width:100%; background:var(--btn); color:var(--btnText); border:none; font-size:15px; font-weight:600; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit;" style-hover="background:var(--btnHover);">
+              <svg viewBox="0 0 16 16" width="19" height="19" fill="currentColor"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0M8.287 5.906q-1.168.486-4.666 2.01-.567.225-.595.442c-.03.243.275.339.69.47l.175.055c.408.133.958.288 1.243.294q.39.01.868-.32 3.269-2.206 3.374-2.23c.05-.012.12-.026.166.016s.042.12.037.141c-.03.129-1.227 1.241-1.846 1.817-.193.18-.33.307-.358.336a8 8 0 0 1-.188.186c-.38.366-.664.64.015 1.088.327.216.589.393.85.571.284.194.568.387.936.629q.14.092.27.187c.331.236.63.448.997.414.214-.02.435-.22.547-.82.265-1.417.786-4.486.906-5.751a1.4 1.4 0 0 0-.013-.315.34.34 0 0 0-.114-.217.53.53 0 0 0-.31-.093c-.3.005-.763.166-2.984 1.09"></path></svg>
+              {{ t.auth_tg_btn }}
+            </button>
+            <div style="display:flex; align-items:center; gap:14px; margin:18px 0;">
+              <span style="flex:1; height:1px; background:var(--hair2);"></span>
+              <span style="font-size:12.5px; color:var(--muted2);">{{ t.auth_or }}</span>
+              <span style="flex:1; height:1px; background:var(--hair2);"></span>
+            </div>
+            <button onClick="{{ chooseEmail }}" style="display:flex; align-items:center; justify-content:center; gap:10px; width:100%; background:transparent; color:var(--ink); border:1px solid var(--hair2); font-size:15px; font-weight:500; padding:13px; border-radius:12px; cursor:pointer; font-family:inherit;" style-hover="background:var(--bgAlt);">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="2.5"></rect><path d="m4 7 8 6 8-6"></path></svg>
+              {{ t.auth_email_btn }}
+            </button>
+            <p style="font-size:12px; line-height:1.5; color:var(--faint); margin:24px 0 0; text-align:center;">{{ t.auth_terms }}</p>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ authEmailView }}" hint-placeholder-val="{{ false }}">
+          <div>
+            <button onClick="{{ authBack }}" style="background:transparent; border:none; color:var(--muted2); font-size:13.5px; cursor:pointer; font-family:inherit; padding:0; margin-bottom:18px;" style-hover="color:var(--ink);">&larr; {{ t.auth_back }}</button>
+            <h3 style="font-family:'Newsreader',serif; font-weight:500; font-size:24px; letter-spacing:-.01em; margin:0 0 20px; color:var(--ink);">{{ authEmailTitle }}</h3>
+            <label style="display:block; font-size:13px; font-weight:500; color:var(--muted); margin-bottom:8px;">{{ t.auth_email_label }}</label>
+            <input type="email" value="{{ authEmail }}" onChange="{{ onAuthEmail }}" placeholder="{{ t.auth_email_ph }}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%; border:1px solid var(--hair2); background:var(--card); border-radius:12px; padding:13px 15px; font-size:15px; font-family:inherit; color:var(--ink); outline:none; margin-bottom:18px;" style-focus="border-color:var(--accent);">
+            <button onClick="{{ submitEmail }}" style="display:flex; align-items:center; justify-content:center; width:100%; background:var(--btn); color:var(--btnText); border:none; font-size:15px; font-weight:500; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit;" style-hover="background:var(--btnHover);">{{ t.auth_email_send }}</button>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ authCodeView }}" hint-placeholder-val="{{ false }}">
+          <div>
+            <button onClick="{{ chooseEmail }}" style="background:transparent; border:none; color:var(--muted2); font-size:13.5px; cursor:pointer; font-family:inherit; padding:0; margin-bottom:18px;" style-hover="color:var(--ink);">&larr; {{ t.auth_back }}</button>
+            <h3 style="font-family:'Newsreader',serif; font-weight:500; font-size:24px; letter-spacing:-.01em; margin:0 0 8px; color:var(--ink);">{{ t.auth_code_title }}</h3>
+            <p style="font-size:14px; line-height:1.5; color:var(--muted); margin:0 0 20px;">{{ t.auth_code_sub }} <span style="color:var(--ink); font-weight:500;">{{ authEmail }}</span></p>
+            <input inputmode="numeric" value="{{ authCode }}" onChange="{{ onAuthCode }}" placeholder="••••••" style="width:100%; border:1px solid var(--hair2); background:var(--card); border-radius:12px; padding:13px 15px; font-size:22px; letter-spacing:.4em; text-align:center; font-family:inherit; color:var(--ink); outline:none; margin-bottom:18px;" style-focus="border-color:var(--accent);">
+            <button onClick="{{ submitCode }}" style="display:flex; align-items:center; justify-content:center; width:100%; background:var(--btn); color:var(--btnText); border:none; font-size:15px; font-weight:500; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit;" style-hover="background:var(--btnHover);">{{ t.auth_code_confirm }}</button>
+            <button onClick="{{ submitEmail }}" style="display:block; margin:16px auto 0; background:transparent; border:none; color:var(--accent); font-size:13.5px; cursor:pointer; font-family:inherit;">{{ t.auth_code_resend }}</button>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ===================== ACCOUNT MODAL ===================== -->
+  <sc-if value="{{ accountOpen }}" hint-placeholder-val="{{ false }}">
+    <div onClick="{{ closeAccount }}" style="position:fixed; inset:0; z-index:120; background:rgba(18,16,12,.46); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; padding:clamp(12px,4vw,24px);">
+      <div onClick="{{ stopProp }}" style="position:relative; width:100%; max-width:480px; background:var(--bg); border:1px solid var(--hair); border-radius:22px; padding:clamp(22px,7vw,34px) clamp(20px,6vw,32px); box-shadow:0 40px 90px -34px rgba(0,0,0,.55); max-height:calc(100vh - 32px); overflow-y:auto;">
+        <button onClick="{{ closeAccount }}" aria-label="Close" style="position:absolute; top:18px; right:18px; width:32px; height:32px; border:none; background:transparent; color:var(--muted2); font-size:22px; line-height:1; cursor:pointer; border-radius:8px;" style-hover="background:var(--bgAlt);">&times;</button>
+
+        <div style="display:flex; align-items:center; gap:14px; margin-bottom:26px;">
+          <span style="display:flex; align-items:center; justify-content:center; width:46px; height:46px; border-radius:999px; background:var(--accent); color:#fff; font-size:18px; font-weight:600;">{{ userInitial }}</span>
+          <div style="min-width:0;">
+            <div style="font-size:13px; color:var(--muted2);">{{ t.acc_greeting }}</div>
+            <div style="font-size:16px; font-weight:600; color:var(--ink); letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis;">{{ userLabel }}</div>
+          </div>
+        </div>
+
+        <div style="background:var(--bgAlt); border:1px solid var(--hair2); border-radius:16px; padding:20px 22px; margin-bottom:18px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+            <span style="font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2);">{{ t.acc_status }}</span>
+            <span style="display:inline-flex; align-items:center; gap:7px; font-size:13.5px; font-weight:600; color:#2F8F5B;"><span style="width:8px; height:8px; border-radius:50%; background:#2F8F5B; display:inline-block;"></span>{{ t.acc_active }}</span>
+          </div>
+          <div style="font-family:'Newsreader',serif; font-size:26px; font-weight:500; letter-spacing:-.01em; color:var(--ink); margin-bottom:4px;">{{ accPlanName }}</div>
+          <div style="font-size:14px; color:var(--muted);">{{ t.acc_expires }} {{ accExpires }}</div>
+        </div>
+
+        <div style="display:flex; gap:18px; margin-bottom:20px;">
+          <div style="flex:1;">
+            <div style="font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2); margin-bottom:5px;">{{ t.acc_devices }}</div>
+            <div style="font-size:15px; font-weight:500; color:var(--ink);">{{ t.acc_devices_v }}</div>
+          </div>
+          <div style="flex:1;">
+            <div style="font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2); margin-bottom:5px;">{{ t.acc_locations }}</div>
+            <div style="font-size:15px; font-weight:500; color:var(--ink);">{{ t.acc_locations_v }}</div>
+          </div>
+        </div>
+
+        <div style="margin-bottom:20px;">
+          <div style="font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2); margin-bottom:6px;">{{ t.acc_linked }}</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-top:1px solid var(--hair2);">
+            <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="var(--muted2)" stroke-width="1.7" style="flex-shrink:0;"><rect x="3" y="5" width="18" height="14" rx="2.5"></rect><path d="m4 7 8 6 8-6"></path></svg>
+              <div style="min-width:0;">
+                <div style="font-size:11.5px; color:var(--muted2);">{{ t.acc_email_row }}</div>
+                <div style="font-size:14.5px; font-weight:500; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ emailValueText }}</div>
+              </div>
+            </div>
+            <sc-if value="{{ emailUnlinked }}" hint-placeholder-val="{{ false }}">
+              <button onClick="{{ startLinkEmail }}" style="{{ linkBtnStyle }}">{{ t.acc_link }}</button>
+            </sc-if>
+            <sc-if value="{{ emailUnlinkable }}" hint-placeholder-val="{{ false }}">
+              <button onClick="{{ unlinkEmail }}" style="{{ unlinkBtnStyle }}">{{ t.acc_unlink }}</button>
+            </sc-if>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-top:1px solid var(--hair2);">
+            <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+              <svg viewBox="0 0 16 16" width="18" height="18" fill="var(--accent)" style="flex-shrink:0;"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0M8.287 5.906q-1.168.486-4.666 2.01-.567.225-.595.442c-.03.243.275.339.69.47l.175.055c.408.133.958.288 1.243.294q.39.01.868-.32 3.269-2.206 3.374-2.23c.05-.012.12-.026.166.016s.042.12.037.141c-.03.129-1.227 1.241-1.846 1.817-.193.18-.33.307-.358.336a8 8 0 0 1-.188.186c-.38.366-.664.64.015 1.088.327.216.589.393.85.571.284.194.568.387.936.629q.14.092.27.187c.331.236.63.448.997.414.214-.02.435-.22.547-.82.265-1.417.786-4.486.906-5.751a1.4 1.4 0 0 0-.013-.315.34.34 0 0 0-.114-.217.53.53 0 0 0-.31-.093c-.3.005-.763.166-2.984 1.09"></path></svg>
+              <div style="min-width:0;">
+                <div style="font-size:11.5px; color:var(--muted2);">{{ t.acc_tg_row }}</div>
+                <div style="font-size:14.5px; font-weight:500; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ tgValueText }}</div>
+              </div>
+            </div>
+            <sc-if value="{{ tgUnlinked }}" hint-placeholder-val="{{ false }}">
+              <button onClick="{{ linkTelegram }}" style="{{ linkBtnStyle }}">{{ t.acc_link }}</button>
+            </sc-if>
+            <sc-if value="{{ tgUnlinkable }}" hint-placeholder-val="{{ false }}">
+              <button onClick="{{ unlinkTelegram }}" style="{{ unlinkBtnStyle }}">{{ t.acc_unlink }}</button>
+            </sc-if>
+          </div>
+          <sc-if value="{{ linkError }}" hint-placeholder-val="{{ false }}">
+            <div style="margin-top:10px; font-size:13px; color:#C0563A; line-height:1.45;">{{ t.acc_link_err }}</div>
+          </sc-if>
+        </div>
+
+        <div style="margin-bottom:24px;">
+          <div style="font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2); margin-bottom:8px;">{{ t.acc_sub_url }}</div>
+          <div style="display:flex; gap:8px;">
+            <input readonly value="{{ accSubUrl }}" style="flex:1; min-width:0; border:1px solid var(--hair2); background:var(--card); border-radius:10px; padding:10px 13px; font-size:13px; font-family:inherit; color:var(--muted); outline:none;">
+            <button onClick="{{ copySub }}" style="flex-shrink:0; background:var(--ink); color:var(--bg); border:none; border-radius:10px; padding:0 16px; font-size:13.5px; font-weight:500; cursor:pointer; font-family:inherit;" style-hover="background:var(--accent);">{{ copyLabel }}</button>
+          </div>
+        </div>
+
+        <button onClick="{{ renewFromAccount }}" style="display:flex; align-items:center; justify-content:center; width:100%; background:var(--btn); color:var(--btnText); border:none; font-size:15px; font-weight:500; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit; margin-bottom:10px;" style-hover="background:var(--btnHover);">{{ t.acc_renew }}</button>
+        <button onClick="{{ logout }}" style="width:100%; background:transparent; color:var(--muted2); border:1px solid var(--hair2); font-size:14.5px; font-weight:500; padding:12px; border-radius:12px; cursor:pointer; font-family:inherit;" style-hover="color:var(--ink);">{{ t.acc_logout }}</button>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ===================== CHECKOUT MODAL ===================== -->
+  <sc-if value="{{ checkoutOpen }}" hint-placeholder-val="{{ false }}">
+    <div onClick="{{ closeCheckout }}" style="position:fixed; inset:0; z-index:130; background:rgba(18,16,12,.46); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; padding:clamp(12px,4vw,24px);">
+      <div onClick="{{ stopProp2 }}" style="position:relative; width:100%; max-width:440px; background:var(--bg); border:1px solid var(--hair); border-radius:22px; padding:clamp(24px,7vw,36px) clamp(20px,6vw,32px); box-shadow:0 40px 90px -34px rgba(0,0,0,.55); max-height:calc(100vh - 32px); overflow-y:auto;">
+        <button onClick="{{ closeCheckout }}" aria-label="Close" style="position:absolute; top:18px; right:18px; width:32px; height:32px; border:none; background:transparent; color:var(--muted2); font-size:22px; line-height:1; cursor:pointer; border-radius:8px;" style-hover="background:var(--bgAlt);">&times;</button>
+
+        <sc-if value="{{ checkoutIdle }}" hint-placeholder-val="{{ true }}">
+          <div>
+            <h3 style="font-family:'Newsreader',serif; font-weight:500; font-size:24px; letter-spacing:-.01em; margin:4px 0 4px; color:var(--ink);">{{ t.checkout_title }}</h3>
+            <div style="font-size:14px; color:var(--muted); margin-bottom:22px;">{{ t.checkout_plan_prefix }}: <span style="color:var(--ink); font-weight:600;">{{ checkoutPlanName }}</span> &middot; <span style="color:var(--ink); font-weight:600;">{{ checkoutPlanPrice }}</span></div>
+
+            <div style="display:flex; background:var(--seg); border-radius:12px; padding:4px; margin-bottom:22px;">
+              <button onClick="{{ setCheckoutSbp }}" style="{{ sbpMethodBtnStyle }}">{{ t.checkout_pay_sbp }}</button>
+              <button onClick="{{ setCheckoutTelegram }}" style="{{ tgMethodBtnStyle }}">{{ t.checkout_pay_tg }}</button>
+            </div>
+
+            <sc-if value="{{ checkoutIsSbp }}" hint-placeholder-val="{{ true }}">
+              <div>
+                <sc-if value="{{ sbpIntro }}" hint-placeholder-val="{{ true }}">
+                  <div style="text-align:center; padding:8px 0 4px;">
+                    <h4 style="font-family:'Newsreader',serif; font-weight:500; font-size:18px; margin:0 0 10px; color:var(--ink);">{{ t.checkout_sbp_intro_title }}</h4>
+                    <p style="font-size:14px; line-height:1.55; color:var(--muted); margin:0 0 22px;">{{ t.checkout_sbp_intro_sub }}</p>
+                    <button onClick="{{ goToSbpPay }}" style="display:flex; align-items:center; justify-content:center; gap:9px; width:100%; background:var(--btn); color:var(--btnText); border:none; font-size:15px; font-weight:600; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit; margin-bottom:12px;" style-hover="background:var(--btnHover);">{{ t.checkout_sbp_proceed }} <span>&rarr;</span></button>
+                    <p style="font-size:11.5px; line-height:1.4; color:var(--faint); margin:0; text-align:center;">{{ t.checkout_secure_note }}</p>
+                  </div>
+                </sc-if>
+
+                <sc-if value="{{ sbpRedirecting }}" hint-placeholder-val="{{ false }}">
+                  <div style="text-align:center; padding:36px 0 20px;">
+                    <div style="width:34px; height:34px; margin:0 auto 20px; border-radius:50%; border:3px solid var(--hair2); border-top-color:var(--accent); animation:vpnSpin .8s linear infinite;"></div>
+                    <p style="font-size:15px; color:var(--muted); margin:0;">{{ t.checkout_sbp_redirecting }}</p>
+                  </div>
+                </sc-if>
+
+                <sc-if value="{{ sbpPay }}" hint-placeholder-val="{{ false }}">
+                  <div style="text-align:center; padding:4px 0;">
+                    <h4 style="font-family:'Newsreader',serif; font-weight:500; font-size:18px; margin:0 0 10px; color:var(--ink);">{{ t.checkout_sbp_pay_title }}</h4>
+                    <p style="font-size:14px; line-height:1.55; color:var(--muted); margin:0 0 20px;">{{ t.checkout_sbp_pay_sub }}</p>
+
+                    <div style="width:132px; height:132px; margin:0 auto 22px; border:1px solid var(--hair2); border-radius:14px; background:#fff; display:flex; align-items:center; justify-content:center;">
+                      <svg viewBox="0 0 21 21" width="92" height="92" shape-rendering="crispEdges">
+                        <rect x="0" y="0" width="7" height="7" fill="#1C1B19"></rect>
+                        <rect x="1" y="1" width="5" height="5" fill="#fff"></rect>
+                        <rect x="2" y="2" width="3" height="3" fill="#1C1B19"></rect>
+                        <rect x="14" y="0" width="7" height="7" fill="#1C1B19"></rect>
+                        <rect x="15" y="1" width="5" height="5" fill="#fff"></rect>
+                        <rect x="16" y="2" width="3" height="3" fill="#1C1B19"></rect>
+                        <rect x="0" y="14" width="7" height="7" fill="#1C1B19"></rect>
+                        <rect x="1" y="15" width="5" height="5" fill="#fff"></rect>
+                        <rect x="2" y="16" width="3" height="3" fill="#1C1B19"></rect>
+                        <rect x="9" y="0" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="9" y="2" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="11" y="1" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="9" y="4" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="12" y="4" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="9" y="9" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="11" y="9" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="9" y="11" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="11" y="11" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="13" y="9" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="9" y="13" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="13" y="13" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="16" y="9" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="18" y="9" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="16" y="11" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="18" y="12" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="9" y="16" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="11" y="17" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="9" y="19" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="12" y="19" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="16" y="16" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="18" y="16" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="17" y="18" width="1" height="1" fill="#1C1B19"></rect>
+                        <rect x="19" y="19" width="1" height="1" fill="#1C1B19"></rect>
+                      </svg>
+                    </div>
+
+                    <button onClick="{{ submitCheckoutSbp }}" style="display:flex; align-items:center; justify-content:center; width:100%; background:var(--btn); color:var(--btnText); border:none; font-size:15px; font-weight:600; padding:14px; border-radius:12px; cursor:pointer; font-family:inherit; margin-bottom:12px;" style-hover="background:var(--btnHover);">{{ t.checkout_sbp_confirm }}</button>
+                    <p style="font-size:11.5px; line-height:1.4; color:var(--faint); margin:0; text-align:center;">{{ t.checkout_secure_note }}</p>
+                  </div>
+                </sc-if>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ checkoutIsTg }}" hint-placeholder-val="{{ false }}">
+              <div style="text-align:center; padding:8px 0 4px;">
+                <h4 style="font-family:'Newsreader',serif; font-weight:500; font-size:18px; margin:0 0 10px; color:var(--ink);">{{ t.checkout_tg_title }}</h4>
+                <p style="font-size:14px; line-height:1.55; color:var(--muted); margin:0 0 22px;">{{ t.checkout_tg_sub }}</p>
+                <a href="https://t.me/AegisEcoVPN_bot" target="_blank" rel="noopener" style="display:flex; align-items:center; justify-content:center; gap:9px; width:100%; background:var(--btn); color:var(--btnText); font-size:15px; font-weight:600; padding:14px; border-radius:12px; text-decoration:none;" style-hover="background:var(--btnHover);">
+                  <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0M8.287 5.906q-1.168.486-4.666 2.01-.567.225-.595.442c-.03.243.275.339.69.47l.175.055c.408.133.958.288 1.243.294q.39.01.868-.32 3.269-2.206 3.374-2.23c.05-.012.12-.026.166.016s.042.12.037.141c-.03.129-1.227 1.241-1.846 1.817-.193.18-.33.307-.358.336a8 8 0 0 1-.188.186c-.38.366-.664.64.015 1.088.327.216.589.393.85.571.284.194.568.387.936.629q.14.092.27.187c.331.236.63.448.997.414.214-.02.435-.22.547-.82.265-1.417.786-4.486.906-5.751a1.4 1.4 0 0 0-.013-.315.34.34 0 0 0-.114-.217.53.53 0 0 0-.31-.093c-.3.005-.763.166-2.984 1.09"></path></svg>
+                  {{ t.checkout_tg_btn }}
+                </a>
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ checkoutProcessing }}" hint-placeholder-val="{{ false }}">
+          <div style="text-align:center; padding:36px 0 20px;">
+            <div style="width:34px; height:34px; margin:0 auto 20px; border-radius:50%; border:3px solid var(--hair2); border-top-color:var(--accent); animation:vpnSpin .8s linear infinite;"></div>
+            <p style="font-size:15px; color:var(--muted); margin:0;">{{ t.checkout_processing }}</p>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ checkoutSuccess }}" hint-placeholder-val="{{ false }}">
+          <div style="text-align:center; padding:24px 0 12px;">
+            <div style="width:52px; height:52px; margin:0 auto 18px; border-radius:50%; background:#2F8F5B; display:flex; align-items:center; justify-content:center; color:#fff; font-size:26px;">&#10003;</div>
+            <h3 style="font-family:'Newsreader',serif; font-weight:500; font-size:21px; margin:0 0 8px; color:var(--ink);">{{ t.checkout_success_title }}</h3>
+            <p style="font-size:14px; color:var(--muted); margin:0;">{{ t.checkout_success_sub }}</p>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ===================== FOOTER ===================== -->
+  <footer style="background:var(--bg); border-top:1px solid var(--hair); transition:background .4s ease;">
+    <div style="max-width:1180px; margin:0 auto; padding:clamp(40px,8vw,64px) clamp(16px,4.5vw,28px) clamp(28px,6vw,40px);">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:48px; flex-wrap:wrap;">
+        <div style="max-width:320px;">
+          <div style="display:flex; align-items:center; margin-bottom:16px;">
+            <span style="font-weight:600; font-size:18px; letter-spacing:-.015em;">AegisVPN</span>
+          </div>
+          <p style="font-size:14.5px; line-height:1.55; color:var(--muted2); margin:0 0 18px;">{{ t.foot_brand }}</p>
+          <a href="https://t.me/AegisEcoVPN_bot" target="_blank" rel="noopener" style="display:inline-flex; align-items:center; gap:8px; background:var(--btn); color:var(--btnText); font-size:14px; font-weight:500; padding:10px 18px; border-radius:999px; text-decoration:none;" style-hover="background:var(--btnHover);">
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0M8.287 5.906q-1.168.486-4.666 2.01-.567.225-.595.442c-.03.243.275.339.69.47l.175.055c.408.133.958.288 1.243.294q.39.01.868-.32 3.269-2.206 3.374-2.23c.05-.012.12-.026.166.016s.042.12.037.141c-.03.129-1.227 1.241-1.846 1.817-.193.18-.33.307-.358.336a8 8 0 0 1-.188.186c-.38.366-.664.64.015 1.088.327.216.589.393.85.571.284.194.568.387.936.629q.14.092.27.187c.331.236.63.448.997.414.214-.02.435-.22.547-.82.265-1.417.786-4.486.906-5.751a1.4 1.4 0 0 0-.013-.315.34.34 0 0 0-.114-.217.53.53 0 0 0-.31-.093c-.3.005-.763.166-2.984 1.09"></path></svg>
+            {{ t.foot_tg }}
+          </a>
+        </div>
+        <div style="display:flex; gap:clamp(32px,8vw,80px); flex-wrap:wrap;">
+        <div>
+          <div style="font-size:13px; font-weight:600; color:var(--ink); margin-bottom:14px;">{{ t.foot_product }}</div>
+          <div style="display:flex; flex-direction:column; gap:11px; font-size:14.5px; color:var(--muted);">
+            <a href="#features" style="color:inherit; text-decoration:none;" style-hover="color:var(--accent);">{{ t.nav_features }}</a>
+            <a href="#servers" style="color:inherit; text-decoration:none;" style-hover="color:var(--accent);">{{ t.nav_servers }}</a>
+            <a href="#pricing" style="color:inherit; text-decoration:none;" style-hover="color:var(--accent);">{{ t.nav_pricing }}</a>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:13px; font-weight:600; color:var(--ink); margin-bottom:14px;">{{ t.foot_company }}</div>
+          <div style="display:flex; flex-direction:column; gap:11px; font-size:14.5px; color:var(--muted);">
+            <a href="#security" style="color:inherit; text-decoration:none;" style-hover="color:var(--accent);">{{ t.nav_security }}</a>
+            <a href="#top" style="color:inherit; text-decoration:none;" style-hover="color:var(--accent);">{{ t.foot_support }}</a>
+            <a href="#top" style="color:inherit; text-decoration:none;" style-hover="color:var(--accent);">{{ t.foot_privacy }}</a>
+          </div>
+        </div>
+        </div>
+      </div>
+    </div>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1180,&quot;height&quot;:940},&quot;defaultLang&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;ru&quot;,&quot;en&quot;],&quot;default&quot;:&quot;en&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Контент&quot;},&quot;defaultTheme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;light&quot;,&quot;dark&quot;],&quot;default&quot;:&quot;light&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Тема&quot;},&quot;autoRotate&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Глобус&quot;},&quot;pricePerMonth&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:149,&quot;min&quot;:0,&quot;max&quot;:2000,&quot;unit&quot;:&quot;₽&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Тариф&quot;}}">
+class Component extends DCLogic {
+  state = { lang: null, theme: null, billing: 'month', region: 'all', selected: null, authOpen:false, authView:'choose', authPurpose:'login', authEmail:'', authCode:'', user:null, accountOpen:false, copied:false, linkError:false, isMobile: (typeof window !== 'undefined' && window.innerWidth <= 900), mobileMenuOpen:false,
+    checkoutOpen:false, checkoutPlanId:null, checkoutMethod:'sbp', sbpStage:'intro', checkoutProcessing:false, checkoutSuccess:false };
+  BOT_URL = 'https://t.me/AegisEcoVPN_bot';
+
+  baseLocations() {
+    return [
+      { id:0, ru:'Финляндия', en:'Finland', cityRu:'Хельсинки', cityEn:'Helsinki', code:'FI', region:'eu', ping:9, load:18, lon:24.94, lat:60.17 },
+      { id:1, ru:'Швеция', en:'Sweden', cityRu:'Стокгольм', cityEn:'Stockholm', code:'SE', region:'eu', ping:14, load:22, lon:18.07, lat:59.33 },
+      { id:2, ru:'Германия', en:'Germany', cityRu:'Франкфурт', cityEn:'Frankfurt', code:'DE', region:'eu', ping:22, load:34, lon:8.68, lat:50.11 },
+      { id:3, ru:'Япония', en:'Japan', cityRu:'Токио', cityEn:'Tokyo', code:'JP', region:'as', ping:180, load:29, lon:139.69, lat:35.68 },
+      { id:4, ru:'США', en:'United States', cityRu:'Нью-Йорк', cityEn:'New York', code:'US', region:'am', ping:92, load:47, lon:-74.01, lat:40.71 },
+    ];
+  }
+
+  dict() {
+    const ru = {
+      nav_features:'Возможности', nav_security:'Безопасность', nav_servers:'Локации', nav_pricing:'Тариф',
+      cta_try:'В Telegram', cta_full:'Подключиться в Telegram', cta_how:'Как это работает',
+      hero_eyebrow:'VPN на Xray VLESS + Reality',
+      hero_pay_site:'Оплатить на сайте',
+      hero_l1:'Интернет без границ.', hero_l2:'Невидимый для блокировок.',
+      hero_sub:'Reality маскирует ваш трафик под обычный сайт — провайдер и DPI не видят VPN. Быстрый доступ к стримингу и любым сервисам. Подключение через Telegram за минуту.',
+      hero_stats:'5 локаций · VLESS + Reality · обход DPI · поддержка 24/7',
+      globe_hint:'Перетащите, чтобы вращать',
+      globe_kicker:'Сеть', globe_title:'Пять стран. Одна сеть.', globe_sub:'Серверы в Финляндии, Швеции, Германии, Японии и США — переключайтесь между ними по одной подписке.', globe_cta:'Все локации',
+      feat_kicker:'Возможности', feat_title:'Создан, чтобы вы забыли, что VPN вообще включён.',
+      features:[
+        { num:'01', title:'Обход блокировок и DPI', desc:'Reality маскирует трафик под обычный HTTPS к реальному сайту. Работает там, где не работают другие VPN.' },
+        { num:'02', title:'Скорость без потерь', desc:'Лёгкое ядро Xray почти не съедает скорость. Стриминг в 4K без буферизации и просадок.' },
+        { num:'03', title:'Стриминг без границ', desc:'Netflix, YouTube и любые сервисы — выбирайте любую из пяти стран.' },
+        { num:'04', title:'Ссылка-подписка', desc:'Одна URL-подписка работает в любом Xray-клиенте: v2rayN, Hiddify, Streisand, NekoBox. Мы не привязываем вас к своему приложению.' },
+        { num:'05', title:'Одна подписка', desc:'Доступ ко всем локациям сразу. Переключайтесь между странами мгновенно.' },
+        { num:'06', title:'Оплата в Telegram', desc:'Покупка и продление через Telegram Stars. Без банковских карт и лишних данных.' },
+      ],
+      sec_kicker:'Безопасность', sec_title:'Защита, построенная на Reality.',
+      sec_sub:'Современный протокол Xray VLESS + Reality делает ваше соединение неотличимым от обычного посещения сайта.',
+      sec_audit:'Открытый протокол Reality · ядро Xray',
+      security:[
+        { num:'01', title:'VLESS + Reality', desc:'Трафик неотличим от обычного HTTPS к реальному сайту. Глубокая инспекция пакетов (DPI) бессильна.' },
+        { num:'02', title:'Ядро Xray', desc:'Современное проксирование без просадок скорости и пинга — даже под нагрузкой.' },
+        { num:'03', title:'Без логов', desc:'Не храним историю, IP и трафик. Подписка не привязана к вашим данным.' },
+        { num:'04', title:'Мульти-сервер', desc:'Одна подписка открывает доступ ко всем локациям сети сразу.' },
+      ],
+      srv_kicker:'Сеть', srv_title:'Пять локаций. Полный охват.',
+      srv_sub:'Финляндия, Швеция, Германия, Япония и США — все доступны по одной подписке.',
+      srv_load:'Нагр.', srv_active:'Выбрано', srv_select:'Выбрать',
+      reg_all:'Все', reg_eu:'Европа', reg_am:'Америка', reg_as:'Азия',
+      reg_eu_l:'Европа', reg_am_l:'Америка', reg_as_l:'Азия',
+      price_kicker:'Тариф', price_title:'Один тариф. 30 дней.',
+      price_sub:'Без уровней, без доплат, без сюрпризов. Оплата через Telegram Stars.',
+      bill_month:'30 дней', bill_year:'На год', per_month:'₽/мес', per_year:'₽/год', save:'экономия',
+      price_cancel:'Оплата Telegram Stars · отмена в любой момент',
+      included:['5 локаций: Финляндия, Швеция, Германия, Япония, США','Протокол VLESS + Reality, обход DPI','Безлимитный трафик и скорость','Доступ ко всем странам по одной подписке','Оплата и продление в Telegram','Поддержка 24/7 на русском'],
+      price_note:'Оплата Telegram Stars. Отмена в любой момент.',
+      plan_kicker:'Тарифы', plan_title:'Простые тарифы. Одна сеть.', plan_sub:'Чем дольше период, тем ниже цена за месяц. Оплата через Telegram Stars, отмена в любой момент.',
+      plan_term:'Срок', plan_devices:'Устройства', plan_locations:'Локации', plan_devices_v:'до 5', plan_locations_v:'5 стран', plan_cta:'Оформить', plan_badge:'Выгодно',
+      plans:[
+        { id:'m1', name:'30 дней', total:149, perMo:149, period:'1 месяц', desc:'Полный доступ ко всем локациям. Оплата через Telegram Stars.', popular:false },
+      ],
+      auth_login:'Войти', auth_title:'Вход в кабинет', auth_sub:'Войдите по почте или через Telegram, чтобы управлять подпиской.',
+      auth_tg_btn:'Войти через Telegram', auth_email_btn:'Продолжить по почте', auth_or:'или',
+      auth_email_title:'Вход по почте', auth_email_label:'Электронная почта', auth_email_ph:'you@example.com', auth_email_send:'Получить код',
+      auth_code_title:'Введите код', auth_code_sub:'Мы отправили 6-значный код на', auth_code_confirm:'Подтвердить', auth_code_resend:'Отправить код заново',
+      auth_back:'Назад', auth_terms:'Продолжая, вы соглашаетесь с условиями использования и политикой конфиденциальности.',
+      acc_greeting:'С возвращением', acc_status:'Подписка', acc_active:'Активна',
+      acc_expires:'Действует до', acc_devices:'Устройства', acc_locations:'Локации', acc_devices_v:'2 из 5', acc_locations_v:'5 стран',
+      acc_sub_url:'Ссылка-подписка', acc_copy:'Скопировать', acc_copied:'Скопировано', acc_renew:'Продлить подписку', acc_manage_tg:'Управлять в Telegram', acc_logout:'Выйти',
+      acc_linked:'Способы входа', acc_email_row:'Почта', acc_tg_row:'Telegram', acc_link:'Привязать', acc_unlink:'Отвязать',
+      acc_link_err:'На этом аккаунте уже есть подписка — привязать нельзя. Сначала отмените одну из подписок.',
+      auth_link_email_title:'Привязать почту',
+      checkout_title:'Оформление подписки', checkout_plan_prefix:'Тариф',
+      checkout_pay_sbp:'СБП', checkout_pay_tg:'Telegram Stars',
+      checkout_sbp_intro_title:'Оплата через СБП', checkout_sbp_intro_sub:'Вы будете перенаправлены на защищённую страницу оплаты, где нужно отсканировать QR-код в приложении вашего банка.',
+      checkout_sbp_proceed:'Перейти к оплате', checkout_sbp_redirecting:'Перенаправляем на страницу оплаты…',
+      checkout_sbp_pay_title:'Отсканируйте QR-код', checkout_sbp_pay_sub:'Откройте приложение вашего банка и отсканируйте код, чтобы оплатить.',
+      checkout_sbp_confirm:'Я оплатил(а)',
+      checkout_pay_btn:'Оплатить', checkout_processing:'Обрабатываем платёж…',
+      checkout_success_title:'Оплата прошла успешно', checkout_success_sub:'Подписка активирована. Открываем ваш кабинет…',
+      checkout_tg_title:'Оплата через Telegram Stars', checkout_tg_sub:'Откроется бот AegisVPN — выберите тариф и оплатите звёздами прямо в Telegram.',
+      checkout_tg_btn:'Открыть @AegisEcoVPN_bot', checkout_secure_note:'Это демо-форма оплаты СБП. Реальный перевод не выполняется.',
+      acc_guest_label:'Гость',
+      band_title:'Включите AegisVPN прямо в Telegram.', band_sub:'Настройка меньше двух минут. Оплата через Telegram Stars, без карт.',
+      foot_brand:'Быстрый, спокойный и приватный интернет на Xray VLESS + Reality.',
+      foot_tg:'Открыть бота', foot_product:'Продукт', foot_company:'Компания',
+      foot_support:'Поддержка', foot_privacy:'Приватность', foot_rights:'Все права защищены.',
+      foot_easter:'Aegis — от varlen-attention: внимание к каждому пакету данных.',
+      unit:' мс',
+    };
+    const en = {
+      nav_features:'Features', nav_security:'Security', nav_servers:'Locations', nav_pricing:'Pricing',
+      cta_try:'Open Telegram', cta_full:'Open in Telegram', cta_how:'How it works',
+      hero_eyebrow:'VPN on Xray VLESS + Reality',
+      hero_pay_site:'Pay on the site',
+      hero_l1:'The internet, unrestricted.', hero_l2:'Invisible to blocks.',
+      hero_sub:'Reality disguises your traffic as an ordinary website — your ISP and DPI never see a VPN. Fast access to streaming and any service. Connect through Telegram in a minute.',
+      hero_stats:'5 locations · VLESS + Reality · DPI-resistant · 24/7 support',
+      globe_hint:'Drag to rotate',
+      globe_kicker:'Network', globe_title:'Five countries. One network.', globe_sub:'Servers in Finland, Sweden, Germany, Japan and the USA — switch between them on a single subscription.', globe_cta:'All locations',
+      feat_kicker:'Features', feat_title:'Built so you forget the VPN is even on.',
+      features:[
+        { num:'01', title:'Beats blocks & DPI', desc:'Reality disguises traffic as plain HTTPS to a real site. Works where other VPNs fail.' },
+        { num:'02', title:'No speed loss', desc:'The lightweight Xray core barely touches your speed. Stream 4K with no buffering.' },
+        { num:'03', title:'Streaming, unblocked', desc:'Netflix, YouTube and any service — pick any of five countries.' },
+        { num:'04', title:'Subscription link', desc:'One subscription URL works in any Xray client: v2rayN, Hiddify, Streisand, NekoBox. No lock-in to our own app.' },
+        { num:'05', title:'One subscription', desc:'Access every location at once. Switch between countries instantly.' },
+        { num:'06', title:'Pay in Telegram', desc:'Buy and renew with Telegram Stars. No bank cards, no extra data.' },
+      ],
+      sec_kicker:'Security', sec_title:'Protection built on Reality.',
+      sec_sub:'The modern Xray VLESS + Reality protocol makes your connection indistinguishable from visiting an ordinary website.',
+      sec_audit:'Open Reality protocol · Xray core',
+      security:[
+        { num:'01', title:'VLESS + Reality', desc:'Traffic looks identical to plain HTTPS to a real site. Deep packet inspection is powerless.' },
+        { num:'02', title:'Xray core', desc:'Modern proxying with no drop in speed or ping — even under load.' },
+        { num:'03', title:'Zero logs', desc:'We keep no history, IP or traffic. Your subscription isn’t tied to your identity.' },
+        { num:'04', title:'Multi-server', desc:'One subscription unlocks access to every location in the network at once.' },
+      ],
+      srv_kicker:'Network', srv_title:'Five locations. Full coverage.',
+      srv_sub:'Finland, Sweden, Germany, Japan and the USA — all available on a single subscription.',
+      srv_load:'Load', srv_active:'Selected', srv_select:'Select',
+      reg_all:'All', reg_eu:'Europe', reg_am:'Americas', reg_as:'Asia',
+      reg_eu_l:'Europe', reg_am_l:'Americas', reg_as_l:'Asia',
+      price_kicker:'Pricing', price_title:'One plan. 30 days.',
+      price_sub:'No tiers, no add-ons, no surprises. Pay with Telegram Stars.',
+      bill_month:'30 days', bill_year:'Yearly', per_month:'₽/mo', per_year:'₽/yr', save:'save',
+      price_cancel:'Telegram Stars · cancel anytime',
+      included:['5 locations: Finland, Sweden, Germany, Japan, USA','VLESS + Reality protocol, DPI-resistant','Unlimited bandwidth and speed','Access every country on one subscription','Pay and renew inside Telegram','24/7 human support'],
+      price_note:'Pay with Telegram Stars. Cancel anytime.',
+      plan_kicker:'Pricing', plan_title:'Simple plans. One network.', plan_sub:'The longer the term, the lower the monthly price. Pay with Telegram Stars, cancel anytime.',
+      plan_term:'Term', plan_devices:'Devices', plan_locations:'Locations', plan_devices_v:'up to 5', plan_locations_v:'5 countries', plan_cta:'Get this plan', plan_badge:'Best value',
+      plans:[
+        { id:'m1', name:'30 days', total:149, perMo:149, period:'1 month', desc:'Full access to every location. Pay with Telegram Stars.', popular:false },
+      ],
+      auth_login:'Sign in', auth_title:'Sign in to your account', auth_sub:'Sign in by email or via Telegram to manage your subscription.',
+      auth_tg_btn:'Continue with Telegram', auth_email_btn:'Continue with email', auth_or:'or',
+      auth_email_title:'Sign in by email', auth_email_label:'Email address', auth_email_ph:'you@example.com', auth_email_send:'Send code',
+      auth_code_title:'Enter the code', auth_code_sub:'We sent a 6-digit code to', auth_code_confirm:'Confirm', auth_code_resend:'Resend code',
+      auth_back:'Back', auth_terms:'By continuing, you agree to our Terms and Privacy Policy.',
+      acc_greeting:'Welcome back', acc_status:'Subscription', acc_active:'Active',
+      acc_expires:'Valid until', acc_devices:'Devices', acc_locations:'Locations', acc_devices_v:'2 of 5', acc_locations_v:'5 countries',
+      acc_sub_url:'Subscription link', acc_copy:'Copy', acc_copied:'Copied', acc_renew:'Renew subscription', acc_manage_tg:'Manage in Telegram', acc_logout:'Sign out',
+      acc_linked:'Sign-in methods', acc_email_row:'Email', acc_tg_row:'Telegram', acc_link:'Link', acc_unlink:'Unlink',
+      acc_link_err:'This account already has a subscription — linking is unavailable. Cancel one of the subscriptions first.',
+      auth_link_email_title:'Link your email',
+      checkout_title:'Checkout', checkout_plan_prefix:'Plan',
+      checkout_pay_sbp:'SBP', checkout_pay_tg:'Telegram Stars',
+      checkout_sbp_intro_title:'Pay with SBP', checkout_sbp_intro_sub:'You\u2019ll be redirected to a secure payment page where you scan a QR code in your bank app.',
+      checkout_sbp_proceed:'Proceed to payment', checkout_sbp_redirecting:'Redirecting to the payment page…',
+      checkout_sbp_pay_title:'Scan the QR code', checkout_sbp_pay_sub:'Open your bank app and scan the code to pay.',
+      checkout_sbp_confirm:'I\u2019ve paid',
+      checkout_pay_btn:'Pay', checkout_processing:'Processing payment…',
+      checkout_success_title:'Payment successful', checkout_success_sub:'Your subscription is active. Opening your account…',
+      checkout_tg_title:'Pay with Telegram Stars', checkout_tg_sub:'This opens the AegisVPN bot — pick your plan and pay with Stars right inside Telegram.',
+      checkout_tg_btn:'Open @AegisEcoVPN_bot', checkout_secure_note:'This is a demo SBP form. No real transfer is made.',
+      acc_guest_label:'Guest',
+      band_title:'Turn on AegisVPN right inside Telegram.', band_sub:'Set up in under two minutes. Pay with Telegram Stars — no cards.',
+      foot_brand:'A faster, calmer, more private internet on Xray VLESS + Reality.',
+      foot_tg:'Open the bot', foot_product:'Product', foot_company:'Company',
+      foot_support:'Support', foot_privacy:'Privacy', foot_rights:'All rights reserved.',
+      foot_easter:'Aegis — from varlen-attention: care for every packet of data.',
+      unit:' ms',
+    };
+    return (this.lang() === 'en') ? en : ru;
+  }
+
+  lang() { return this.state.lang || this.props.defaultLang || 'ru'; }
+  theme() { return this.state.theme || this.props.defaultTheme || 'light'; }
+  fmt(n) { return Math.round(n).toLocaleString('ru-RU'); }
+  countryName(id) { const L = this.baseLocations().find(l => l.id === id); return L ? (this.lang() === 'en' ? L.en : L.ru) : ''; }
+
+  globePalette() {
+    if (this.theme() === 'dark') return {
+      ocean:'#1A1A1B', land:'#2E2E30', grat:'rgba(228,226,222,0.08)', border:'rgba(210,208,204,0.18)', coast:'rgba(210,208,204,0.32)',
+      hiSel:'#CC785C', hi:'rgba(204,120,92,0.72)', hiLine:'#A8492E', dot:'#ECEAE6', dotRing:'#161617', label:'#ECEAE6', halo:'rgba(22,22,23,0.92)'
+    };
+    return {
+      ocean:'#ECE7DB', land:'#DAD3C4', grat:'rgba(120,112,96,0.13)', border:'rgba(108,100,84,0.32)', coast:'rgba(108,100,84,0.5)',
+      hiSel:'#CC785C', hi:'rgba(204,120,92,0.72)', hiLine:'#A8492E', dot:'#1C1B19', dotRing:'#FBFAF6', label:'#1C1B19', halo:'rgba(251,250,246,0.92)'
+    };
+  }
+
+  // ---------- GLOBE ----------
+  globeRef = (el) => { this.canvasEl = el; if (el) this.tryInitGlobe(0); };
+  cardRef = (el) => { this.globeCardEl = el; if (el) setTimeout(() => this.updateGlobeCard(), 30); };
+
+  componentDidMount() {
+    this._mounted = true;
+    try { const raw = localStorage.getItem('aegis_user'); if (raw) { let u = JSON.parse(raw); if (u && u.method && !u.primary) { u = { primary:u.method, email:u.method==='email'?u.label:null, tg:u.method==='telegram'?u.label:null, planId:'m1', expISO:u.expISO||'2026-09-14' }; } this.setState({ user:u }); } } catch(e) {}
+    this.tryInitGlobe(0);
+    this.checkMobile();
+    this._onScroll = () => {
+      if (this._scrollRAF) return;
+      this._scrollRAF = requestAnimationFrame(() => { this._scrollRAF = null; this.updateGlobeCard(); this.checkMobile(); });
+    };
+    window.addEventListener('scroll', this._onScroll, { passive: true });
+    window.addEventListener('resize', this._onScroll);
+    setTimeout(() => this.updateGlobeCard(), 60);
+  }
+  // ---------- AUTH / ACCOUNT ----------
+  saveUser(u) { try { localStorage.setItem('aegis_user', JSON.stringify(u)); } catch(e){} }
+  newSub() { return { planId:'m1', expISO:'2026-09-14' }; }
+  // Backend will check whether the OTHER identity already carries its own subscription.
+  otherHasSub() { return false; }
+
+  openAuth = () => this.setState({ authOpen:true, authView:'choose', authPurpose:'login', authEmail:'', authCode:'' });
+  startLinkEmail = () => this.setState({ authOpen:true, accountOpen:false, authView:'email', authPurpose:'linkEmail', authEmail:'', authCode:'', linkError:false });
+  closeAuth = () => this.setState({ authOpen:false });
+  stopProp = (e) => e.stopPropagation();
+  chooseEmail = () => this.setState({ authView:'email' });
+  authBack = () => { if (this.state.authPurpose === 'linkEmail') this.setState({ authOpen:false, accountOpen:true }); else this.setState({ authView:'choose' }); };
+  onAuthEmail = (e) => this.setState({ authEmail: e.target.value });
+  submitEmail = () => { if (!/.+@.+\..+/.test(this.state.authEmail)) return; this.setState({ authView:'code', authCode:'' }); };
+  onAuthCode = (e) => this.setState({ authCode: (e.target.value || '').replace(/\D/g,'').slice(0,6) });
+  submitCode = () => {
+    if (this.state.authCode.length < 4) return;
+    if (this.state.authPurpose === 'linkEmail') return this.linkEmail(this.state.authEmail);
+    this.doLogin({ primary:'email', email:this.state.authEmail, tg:null, ...this.newSub() });
+  };
+  chooseTelegram = () => this.doLogin({ primary:'telegram', tg:'@aegis_user', email:null, ...this.newSub() });
+  doLogin(u) { this.saveUser(u); this.setState({ user:u, authOpen:false, accountOpen:true, linkError:false }); }
+
+  linkEmail(email) {
+    if (this.otherHasSub()) return this.setState({ authOpen:false, accountOpen:true, linkError:true });
+    const u = { ...this.state.user, email };
+    this.saveUser(u); this.setState({ user:u, authOpen:false, accountOpen:true, linkError:false });
+  }
+  linkTelegram = () => {
+    if (this.otherHasSub()) return this.setState({ linkError:true });
+    const u = { ...this.state.user, tg:'@aegis_user' };
+    this.saveUser(u); this.setState({ user:u, linkError:false });
+  };
+  unlinkTelegram = () => { const u0 = this.state.user; if (!u0 || u0.primary === 'telegram') return; const u = { ...u0, tg:null }; this.saveUser(u); this.setState({ user:u, linkError:false }); };
+  unlinkEmail = () => { const u0 = this.state.user; if (!u0 || u0.primary === 'email') return; const u = { ...u0, email:null }; this.saveUser(u); this.setState({ user:u, linkError:false }); };
+
+  openAccount = () => this.setState({ accountOpen:true, linkError:false });
+  closeAccount = () => this.setState({ accountOpen:false, linkError:false });
+  logout = () => { try { localStorage.removeItem('aegis_user'); } catch(e){} this.setState({ user:null, accountOpen:false }); };
+
+  copySub = (url) => { try { if (navigator.clipboard) navigator.clipboard.writeText(url); } catch(e){} this.setState({ copied:true }); clearTimeout(this._cpT); this._cpT = setTimeout(() => this.setState({ copied:false }), 1600); };
+
+  // ---------- RESPONSIVE ----------
+  checkMobile() {
+    const m = window.innerWidth <= 780;
+    if (m !== this.state.isMobile) this.setState({ isMobile: m, mobileMenuOpen: m ? this.state.mobileMenuOpen : false });
+  }
+
+  // ---------- CHECKOUT ----------
+  openCheckout = (planId) => this.setState({ checkoutOpen:true, accountOpen:false, checkoutPlanId:planId, checkoutMethod:'sbp', sbpStage:'intro', checkoutProcessing:false, checkoutSuccess:false });
+  closeCheckout = () => { clearTimeout(this._sbpT); this.setState({ checkoutOpen:false }); };
+  setCheckoutSbp = () => this.setState({ checkoutMethod:'sbp', sbpStage:'intro' });
+  setCheckoutTelegram = () => this.setState({ checkoutMethod:'telegram' });
+  goToSbpPay = () => {
+    this.setState({ sbpStage:'redirecting' });
+    clearTimeout(this._sbpT);
+    this._sbpT = setTimeout(() => this.setState({ sbpStage:'pay' }), 900);
+  };
+  renewFromAccount = () => { const pid = (this.state.user && this.state.user.planId) || 'm1'; this.openCheckout(pid); };
+  submitCheckoutSbp = () => {
+    this.setState({ checkoutProcessing:true });
+    clearTimeout(this._payT);
+    this._payT = setTimeout(() => {
+      const planId = this.state.checkoutPlanId || 'm1';
+      const exp = new Date(); exp.setDate(exp.getDate() + 30);
+      const prev = this.state.user;
+      const u = prev ? { ...prev, planId, expISO: exp.toISOString() } : { primary:'guest', email:null, tg:null, planId, expISO: exp.toISOString() };
+      this.saveUser(u);
+      this.setState({ user:u, checkoutProcessing:false, checkoutSuccess:true });
+      clearTimeout(this._payT2);
+      this._payT2 = setTimeout(() => this.setState({ checkoutOpen:false, accountOpen:true }), 1100);
+    }, 1000);
+  };
+  toggleMobileMenu = () => this.setState(s => ({ mobileMenuOpen: !s.mobileMenuOpen }));
+  closeMobileMenu = () => this.setState({ mobileMenuOpen:false });
+  mobileOpenAccount = () => { this.setState({ mobileMenuOpen:false }); this.openAccount(); };
+  mobileOpenAuth = () => { this.setState({ mobileMenuOpen:false }); this.openAuth(); };
+
+  componentWillUnmount() {
+    this._mounted = false;
+    if (this._raf) cancelAnimationFrame(this._raf);
+    if (this._resize) window.removeEventListener('resize', this._resize);
+    if (this._onScroll) { window.removeEventListener('scroll', this._onScroll); window.removeEventListener('resize', this._onScroll); }
+    clearTimeout(this._sbpT); clearTimeout(this._payT); clearTimeout(this._payT2);
+  }
+
+  // Card widens toward screen edges the further it scrolls from viewport center
+  updateGlobeCard() {
+    const el = this.globeCardEl; if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vpC = window.innerHeight / 2;
+    const panelC = rect.top + rect.height / 2;
+    const dist = Math.abs(panelC - vpC);
+    const range = window.innerHeight * 0.55 + rect.height / 2;
+    let t = Math.min(1, dist / range);
+    t = t * t * (3 - 2 * t);
+    const maxW = window.innerWidth;
+    const minW = Math.min(1180, maxW);
+    const w = Math.round(minW + (maxW - minW) * t);
+    el.style.maxWidth = w + 'px';
+    el.style.borderRadius = (24 * (1 - t)).toFixed(1) + 'px';
+    if (this._resize) this._resize();
+  }
+
+  tryInitGlobe(n) {
+    if (!this._mounted && n > 0) return;
+    if (window.d3 && window.topojson && this.canvasEl && !this._globeInit) { this.initGlobe(); return; }
+    if (n > 150) return;
+    setTimeout(() => this.tryInitGlobe(n + 1), 90);
+  }
+
+  async initGlobe() {
+    if (this._globeInit) return;
+    this._globeInit = true;
+    const d3 = window.d3, topojson = window.topojson;
+    let world;
+    try {
+      const atlasUrl = (window.__resources && window.__resources.worldAtlas) || 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json';
+      world = await (await fetch(atlasUrl)).json();
+    } catch (e) { this._globeInit = false; return; }
+    const co = world.objects.countries;
+    this.countriesFC = topojson.feature(world, co);
+    this.borders = topojson.mesh(world, co, (a, b) => a !== b);
+    this.coast = topojson.mesh(world, co, (a, b) => a === b);
+    const nameToId = { 'Finland': 0, 'Sweden': 1, 'Germany': 2, 'Japan': 3, 'United States of America': 4 };
+    this.highlights = this.countriesFC.features
+      .filter(f => nameToId[f.properties.name] !== undefined)
+      .map(f => ({ feat: f, id: nameToId[f.properties.name], centroid: d3.geoCentroid(f) }));
+    // fix USA centroid (Alaska skews it) -> use continental anchor
+    const us = this.highlights.find(h => h.id === 4); if (us) us.centroid = [-98, 39];
+    this.setupGlobe();
+  }
+
+  setupGlobe() {
+    const d3 = window.d3, cv = this.canvasEl;
+    if (!cv) return;
+    const resize = () => {
+      const w = cv.clientWidth || 900, h = cv.clientHeight || 720;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = w * dpr; cv.height = h * dpr;
+      this._w = w; this._h = h; this._dpr = dpr;
+      const R = Math.max(w * 0.42, h * 0.95);
+      this.projection = d3.geoOrthographic().scale(R).translate([w * 0.5, h * 1.18]).clipAngle(90);
+    };
+    resize();
+    this._resize = resize;
+    window.addEventListener('resize', resize);
+
+    this.rotation = [-14, -11];
+    this.autoRotate = this.props.autoRotate ?? true;
+    this.flyTarget = null;
+
+    const loop = () => { this.drawGlobe(); this._raf = requestAnimationFrame(loop); };
+    loop();
+  }
+
+  flyToId(id) {
+    const hl = this.highlights ? this.highlights.find(h => h.id === id) : null;
+    const loc = this.baseLocations().find(l => l.id === id);
+    const c = hl ? hl.centroid : (loc ? [loc.lon, loc.lat] : null);
+    if (!c) return;
+    this.flyTarget = [-c[0], -c[1]];
+  }
+
+  pickMarker(clientX, clientY) {
+    const cv = this.canvasEl, proj = this.projection, d3 = window.d3;
+    if (!cv || !proj || !this.highlights) return;
+    const rect = cv.getBoundingClientRect();
+    const px = clientX - rect.left, py = clientY - rect.top;
+    const center = [-this.rotation[0], -this.rotation[1]];
+    let best = null, bestD = 26;
+    for (const hl of this.highlights) {
+      const c = hl.centroid;
+      if (!c || d3.geoDistance(c, center) > Math.PI / 2) continue;
+      const xy = proj(c); if (!xy) continue;
+      const d = Math.hypot(xy[0] - px, xy[1] - py);
+      if (d < bestD) { bestD = d; best = hl; }
+    }
+    if (best) { this.setState({ selected: best.id }); this.flyToId(best.id); }
+  }
+
+  drawGlobe() {
+    const d3 = window.d3, cv = this.canvasEl;
+    if (!cv || !this.projection || !this._w || !this.countriesFC) return;
+    if (this.dragging) { /* pointer-driven */ }
+    else if (this.flyTarget) {
+      const r = this.rotation, t = this.flyTarget;
+      let d0 = t[0] - r[0]; while (d0 > 180) d0 -= 360; while (d0 < -180) d0 += 360;
+      const d1 = t[1] - r[1];
+      this.rotation = [r[0] + d0 * 0.09, r[1] + d1 * 0.09];
+      if (Math.abs(d0) < 0.4 && Math.abs(d1) < 0.4) this.flyTarget = null;
+    } else if (this.autoRotate) {
+      this.rotation = [this.rotation[0] + 0.1, this.rotation[1]];
+    }
+
+    const proj = this.projection.rotate(this.rotation);
+    const ctx = cv.getContext('2d');
+    const dpr = this._dpr, w = this._w, h = this._h;
+    const center = [-this.rotation[0], -this.rotation[1]];
+    const sel = this.state.selected;
+    const pal = this.globePalette();
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    const path = d3.geoPath(proj, ctx);
+
+    ctx.beginPath(); path({ type: 'Sphere' }); ctx.fillStyle = pal.ocean; ctx.fill();
+    ctx.beginPath(); path(d3.geoGraticule().step([20, 20])()); ctx.strokeStyle = pal.grat; ctx.lineWidth = 0.6; ctx.stroke();
+    ctx.beginPath(); path(this.countriesFC); ctx.fillStyle = pal.land; ctx.fill();
+
+    if (this.highlights) {
+      for (const hl of this.highlights) {
+        ctx.beginPath(); path(hl.feat);
+        ctx.fillStyle = hl.id === sel ? pal.hiSel : pal.hi; ctx.fill();
+      }
+    }
+
+    ctx.beginPath(); path(this.borders); ctx.strokeStyle = pal.border; ctx.lineWidth = 0.5; ctx.stroke();
+    ctx.beginPath(); path(this.coast); ctx.strokeStyle = pal.coast; ctx.lineWidth = 0.7; ctx.stroke();
+
+    if (this.highlights) {
+      for (const hl of this.highlights) {
+        ctx.beginPath(); path(hl.feat);
+        ctx.strokeStyle = pal.hiLine; ctx.lineWidth = hl.id === sel ? 1.2 : 0.8; ctx.stroke();
+      }
+
+    }
+    ctx.restore();
+  }
+
+  renderVals() {
+    const lang = this.lang();
+    const t = this.dict();
+    const price = this.props.pricePerMonth ?? 149;
+    const disc = this.props.yearlyDiscount ?? 17;
+
+    const darkVars = '--bg:#161617;--bgAlt:#1E1E20;--ink:#ECEAE6;--muted:#A8A6A2;--muted2:#827F7A;--faint:#6E6B66;--hair:#2D2D2F;--hair2:#262627;--hair3:#2D2D2F;--accent:#C2613D;--accentSoft:#CC785C;--btn:#C2613D;--btnHover:#D07A55;--btnText:#ffffff;--card:#1E1E20;--seg:#242426;--segActive:#363638;--codeBg:#262627;--rowHover:#1F1F21;--headerBg:rgba(22,22,23,.82);--logoBg:#E6A085;--logoText:#1A140F;';
+
+    const lbtn = (on) => 'border:none;padding:6px 13px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;' + (on ? 'background:var(--ink);color:var(--bg);' : 'background:transparent;color:var(--muted2);');
+    const lbtnLg = (on) => 'border:none;padding:10px 20px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;flex:1;' + (on ? 'background:var(--ink);color:var(--bg);' : 'background:transparent;color:var(--muted2);');
+    const isMobile = this.state.isMobile;
+    const heroGridStyle = 'display:grid; gap:' + (isMobile ? '22px' : '48px') + '; align-items:' + (isMobile ? 'start' : 'end') + '; grid-template-columns:' + (isMobile ? '1fr' : '1.45fr 1fr') + ';';
+
+    const regKeys = ['all', 'eu', 'am', 'as'];
+    const regLabel = { all: t.reg_all, eu: t.reg_eu, am: t.reg_am, as: t.reg_as };
+    const chip = (on) => 'border-radius:999px;padding:8px 16px;font-size:13.5px;font-weight:500;cursor:pointer;font-family:inherit;transition:all .15s;' +
+      (on ? 'background:var(--ink);color:var(--bg);border:1px solid var(--ink);' : 'background:transparent;color:var(--muted);border:1px solid var(--hair2);');
+    const regions = regKeys.map(k => ({
+      label: regLabel[k], style: chip(this.state.region === k),
+      onSelect: () => this.setState({ region: k }),
+    }));
+
+    const regFullLabel = { eu: t.reg_eu_l, am: t.reg_am_l, as: t.reg_as_l };
+    const all = this.baseLocations();
+    const filtered = this.state.region === 'all' ? all : all.filter(s => s.region === this.state.region);
+    const serverList = filtered.map(s => ({
+      code: s.code,
+      name: lang === 'en' ? s.en : s.ru,
+      city: lang === 'en' ? s.cityEn : s.cityRu,
+      regionLabel: regFullLabel[s.region],
+    }));
+
+    const isYear = this.state.billing === 'year';
+    const yearTotal = Math.round(price * 12 * (1 - disc / 100) / 10) * 10;
+    const perMo = Math.round(yearTotal / 12);
+    const segBtn = (on) => 'border:none;border-radius:999px;padding:9px 20px;font-size:14.5px;font-weight:500;cursor:pointer;font-family:inherit;transition:all .15s;' +
+      (on ? 'background:var(--segActive);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12);' : 'background:transparent;color:var(--muted2);');
+
+    // plans
+    const plans = t.plans.map(pl => ({
+      name: pl.name, desc: pl.desc, popular: pl.popular, cta: t.plan_cta,
+      totalText: this.fmt(pl.total) + ' ₽',
+      perMoText: pl.perMo === pl.total ? ('/ ' + pl.period) : (this.fmt(pl.perMo) + ' ' + t.per_month),
+      rows: [
+        { label: t.plan_term, value: pl.period },
+        { label: t.plan_devices, value: t.plan_devices_v },
+        { label: t.plan_locations, value: t.plan_locations_v },
+      ],
+      onSelect: () => this.openCheckout(pl.id),
+    }));
+
+    // auth / account
+    const u = this.state.user;
+    const loggedIn = !!u;
+    const planObj = u ? (t.plans.find(p => p.id === u.planId) || t.plans[0]) : null;
+    const expFmt = (iso) => { try { return new Date(iso).toLocaleDateString(lang === 'en' ? 'en-US' : 'ru-RU', { day:'numeric', month:'long', year:'numeric' }); } catch(e) { return iso; } };
+    const primary = u ? u.primary : null;
+    const primaryLabel = u ? (primary === 'telegram' ? u.tg : (primary === 'guest' ? t.acc_guest_label : u.email)) : '';
+    const subUrl = u ? ('https://sub.aegisvpn.io/s/' + (primary === 'telegram' ? 'tg' : 'em') + '7q2k9x4abz') : '';
+    const loginBtnStyle = 'border:1px solid var(--hair2); background:transparent; color:var(--ink); font-size:14.5px; font-weight:500; padding:9px 16px; border-radius:999px; cursor:pointer; font-family:inherit;';
+    const avatarStyle = 'display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:999px; background:var(--accent); color:#fff; font-size:14px; font-weight:600; border:none; cursor:pointer; font-family:inherit;';
+    const linkBtnStyle = 'flex-shrink:0; background:transparent; border:1px solid var(--hair2); color:var(--ink); font-size:13px; font-weight:500; padding:7px 15px; border-radius:999px; cursor:pointer; font-family:inherit;';
+    const unlinkBtnStyle = 'flex-shrink:0; background:transparent; border:none; color:var(--muted2); font-size:13px; font-weight:500; padding:7px 6px; cursor:pointer; font-family:inherit;';
+
+    return {
+      t, features: t.features, security: t.security, included: t.included, regions, serverList,
+      globeRef: this.globeRef,
+      cardRef: this.cardRef,
+      themeVars: this.theme() === 'dark' ? darkVars : '',
+      toggleTheme: () => this.setState(st => ({ theme: (st.theme || this.props.defaultTheme || 'light') === 'dark' ? 'light' : 'dark' })),
+      setRu: () => this.setState({ lang: 'ru' }),
+      setEn: () => this.setState({ lang: 'en' }),
+      ruBtnStyle: lbtn(lang === 'ru'),
+      enBtnStyle: lbtn(lang === 'en'),
+      ruBtnStyleLg: lbtnLg(lang === 'ru'),
+      enBtnStyleLg: lbtnLg(lang === 'en'),
+      ctaTry: t.cta_full,
+
+      isMobile, isDesktop: !isMobile, heroGridStyle,
+      mobileMenuOpen: this.state.mobileMenuOpen,
+      toggleMobileMenu: this.toggleMobileMenu,
+      closeMobileMenu: this.closeMobileMenu,
+      mobileOpenAccount: this.mobileOpenAccount,
+      mobileOpenAuth: this.mobileOpenAuth,
+
+      priceBig: this.fmt(price),
+      priceUnit: t.per_month,
+      priceSub: t.price_cancel,
+      plans,
+
+      isLoggedIn: loggedIn,
+      isLoggedOut: !loggedIn,
+      loginBtnStyle, avatarStyle, linkBtnStyle, unlinkBtnStyle,
+      userInitial: u ? (primary === 'telegram' ? '@' : (primaryLabel || '?').trim().charAt(0).toUpperCase()) : '',
+      userLabel: primaryLabel || '',
+      openAuth: this.openAuth, closeAuth: this.closeAuth, stopProp: this.stopProp,
+      openAccount: this.openAccount, closeAccount: this.closeAccount, logout: this.logout,
+      authOpen: this.state.authOpen,
+      authChoose: this.state.authView === 'choose',
+      authEmailView: this.state.authView === 'email',
+      authCodeView: this.state.authView === 'code',
+      authEmailTitle: this.state.authPurpose === 'linkEmail' ? t.auth_link_email_title : t.auth_email_title,
+      chooseEmail: this.chooseEmail, chooseTelegram: this.chooseTelegram, authBack: this.authBack,
+      authEmail: this.state.authEmail, onAuthEmail: this.onAuthEmail, submitEmail: this.submitEmail,
+      authCode: this.state.authCode, onAuthCode: this.onAuthCode, submitCode: this.submitCode,
+      accountOpen: this.state.accountOpen,
+      accPlanName: planObj ? planObj.name : '',
+      accExpires: u ? expFmt(u.expISO) : '',
+      accSubUrl: subUrl,
+      copySub: () => this.copySub(subUrl),
+      copyLabel: this.state.copied ? t.acc_copied : t.acc_copy,
+      emailValueText: (u && u.email) ? u.email : '—',
+      tgValueText: (u && u.tg) ? u.tg : '—',
+      emailUnlinked: !(u && u.email),
+      tgUnlinked: !(u && u.tg),
+      emailUnlinkable: !!(u && u.email && primary !== 'email'),
+      tgUnlinkable: !!(u && u.tg && primary !== 'telegram'),
+      startLinkEmail: this.startLinkEmail, linkTelegram: this.linkTelegram,
+      unlinkEmail: this.unlinkEmail, unlinkTelegram: this.unlinkTelegram,
+      linkError: this.state.linkError,
+      renewFromAccount: this.renewFromAccount,
+      botUrl: this.BOT_URL,
+
+      checkoutOpen: this.state.checkoutOpen,
+      closeCheckout: this.closeCheckout,
+      stopProp2: this.stopProp,
+      checkoutPlanName: (() => { const pl = t.plans.find(p => p.id === this.state.checkoutPlanId) || t.plans[0]; return pl ? pl.name : ''; })(),
+      checkoutPlanPrice: (() => { const pl = t.plans.find(p => p.id === this.state.checkoutPlanId) || t.plans[0]; return pl ? (this.fmt(pl.total) + ' ₽') : ''; })(),
+      checkoutIsSbp: this.state.checkoutMethod === 'sbp',
+      checkoutIsTg: this.state.checkoutMethod === 'telegram',
+      sbpMethodBtnStyle: 'flex:1; border:none; border-radius:10px; padding:10px; font-size:13.5px; font-weight:600; cursor:pointer; font-family:inherit;' + (this.state.checkoutMethod === 'sbp' ? 'background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1);' : 'background:transparent;color:var(--muted2);'),
+      tgMethodBtnStyle: 'flex:1; border:none; border-radius:10px; padding:10px; font-size:13.5px; font-weight:600; cursor:pointer; font-family:inherit;' + (this.state.checkoutMethod === 'telegram' ? 'background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1);' : 'background:transparent;color:var(--muted2);'),
+      setCheckoutSbp: this.setCheckoutSbp, setCheckoutTelegram: this.setCheckoutTelegram,
+      submitCheckoutSbp: this.submitCheckoutSbp,
+      goToSbpPay: this.goToSbpPay,
+      sbpIntro: this.state.sbpStage === 'intro',
+      sbpRedirecting: this.state.sbpStage === 'redirecting',
+      sbpPay: this.state.sbpStage === 'pay',
+      checkoutProcessing: this.state.checkoutProcessing,
+      checkoutSuccess: this.state.checkoutSuccess,
+      checkoutIdle: !this.state.checkoutProcessing && !this.state.checkoutSuccess,
+      checkoutPayBtnLabel: t.checkout_pay_btn + ' ' + ((() => { const pl = t.plans.find(p => p.id === this.state.checkoutPlanId) || t.plans[0]; return pl ? (this.fmt(pl.total) + ' ₽') : ''; })()),
+    };
+  }
+}
+</script>
+</body>
+</html>

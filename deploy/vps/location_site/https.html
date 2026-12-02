@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Measure HTTPS timing — Linux and Network Notes</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><nav><a href="/">Back to notes</a></nav><h1>Measure HTTPS timing</h1>
+<p>A ping measures ICMP round-trip time. It does not open a TCP connection, authenticate a server certificate or download the response.</p>
+<pre><code>curl -sS --max-time 15 -o /dev/null \
+  -w 'HTTP: %{http_code}\nTCP: %{time_connect}\nTLS: %{time_appconnect}\nBytes: %{size_download}\nTotal: %{time_total}\n' \
+  https://example.com/</code></pre>
+<p>The timings are cumulative from the start of the transfer. Subtract TCP time from TLS time to estimate the TLS handshake. Check the exit status and byte count as well as the HTTP status: a transfer can stop after receiving a 200 response header.</p>
+<p>When comparing two links, use the same URL and record failed attempts alongside the successful ones.</p>
+</main></body></html>

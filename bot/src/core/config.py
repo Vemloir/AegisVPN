@@ -1,3 +1,4 @@
+from ipaddress import IPv6Address
 from pathlib import Path
 
 from pydantic import AliasChoices, Field, SecretStr
@@ -11,6 +12,13 @@ class Settings(BaseSettings):
     support_public_url: str = "https://t.me/AegisVPNsupportBot"
     premium_bot_url: str = "https://t.me/PremiumBot"
     subscription_public_base_url: str | None = None
+    subscription_notice: str = ""
+    # Optional XHTTP subscription addresses keyed by server ID. Server.host
+    # stays the operational address for probes and non-XHTTP protocols.
+    xhttp_subscription_ipv6: dict[int, IPv6Address] = Field(default_factory=dict)
+    # Temporary direct XHTTP replacements: published location ID -> hidden node ID.
+    # The original location retains its label, CDN resources and preferences.
+    xhttp_subscription_nodes: dict[int, int] = Field(default_factory=dict)
 
     bot_domain: str | None = None
     public_base_url: str | None = None

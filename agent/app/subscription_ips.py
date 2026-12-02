@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from . import connlimit
+from .cascade import alias_principal
 
 # Optional, dedicated fleet-wide 32-byte key (64 hex digits). Never derive from
 # user credentials, which would permit offline enumeration by a subscriber.
@@ -26,7 +27,9 @@ async def sample() -> dict | None:
         started = int(time.time())
         async with asyncio.timeout(8):
             # Keep raw identity suffixes: a CDN email is not a direct client.
-            identities = {email: m[1] for email in await connlimit.online_users() if (m := IDENTITY.fullmatch(email))}
+            identities = {
+                email: m[1] for email in await connlimit.online_users() if (m := IDENTITY.fullmatch(alias_principal(email)))
+            }
             if len(identities) > MAX_IDENTITIES:
                 return None
             buckets: dict[str, set[str]] = {}

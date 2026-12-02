@@ -3,7 +3,13 @@ access-mode (public/restricted) toggle. Disabling a location is the clean
 decommission path for a node we stopped paying for — it must be reachable from
 the card and labelled by current state."""
 
-from src.handlers.admin.keyboards import server_list_keyboard, server_manage_keyboard
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from src.handlers.admin import servers
+from src.handlers.admin.keyboards import SERVERS_NOOP, server_list_keyboard, server_manage_keyboard
 from src.models import Server
 
 
@@ -39,12 +45,14 @@ def test_active_server_card_offers_disable_toggle():
     assert _texts(kb)[0] == "Отключить локацию"
     # The access-mode toggle is still present and distinct.
     assert "admin_server_toggle:5" in cbs
+    assert "admin_server_ipv4_edit:5" in cbs
 
 
 def test_inactive_server_card_offers_enable_toggle():
     kb = server_manage_keyboard(_server(is_active=False))
     assert _callbacks(kb)[0] == "admin_server_active_toggle:5"
     assert _texts(kb)[0] == "Включить локацию"
+    assert _callbacks(server_manage_keyboard(_server(is_active=False), disabled_page=2))[-1] == "admin_servers_off:2"
 
 
 def test_access_toggle_label_follows_mode():
@@ -52,12 +60,61 @@ def test_access_toggle_label_follows_mode():
     assert _texts(server_manage_keyboard(_server(access_mode="restricted")))[1] == "Сделать доступным всем"
 
 
-def test_server_list_highlights_disabled_only():
-    active = _server(id=1, name="Finland", flag="\U0001f1eb\U0001f1ee", is_active=True)
-    off = _server(id=2, name="Testland", is_active=False)
-    texts = _texts(server_list_keyboard([active, off]))
-    # The active location is clean; the disabled one is marked OFF on the button.
-    assert any(t.endswith("Finland") and not t.startswith("OFF") for t in texts)
-    assert any(t.startswith("OFF · ") and "Testland" in t for t in texts)
-    # Last button is the back action, unmarked.
-    assert texts[-1] == "Назад в админку"
+def test_active_servers_are_grouped_into_two_columns_and_disabled_are_separate():
+    entry = _server(id=1, name="Moscow", node_role="entry", hidden_from_subscription=True, preview_only=True)
+    exit_ = _server(id=2, name="Frankfurt", node_role="exit")
+    both = _server(id=3, name="Stockholm", node_role="both")
+    off = _server(id=4, name="Stockholm", is_active=False, node_role="both")
+    kb = server_list_keyboard([entry, exit_, both, off])
+    assert [[button.text for button in row] for row in kb.inline_keyboard] == [
+        ["Вход", "Выход"],
+        ["Moscow (Preview, скрыт)", "Frankfurt"],
+        ["-", "Stockholm №3"],
+        ["Отключённые локации (1)"],
+        ["Назад в админку"],
+    ]
+    assert _callbacks(kb) == [
+        SERVERS_NOOP,
+        SERVERS_NOOP,
+        "admin_server_manage:1",
+        "admin_server_manage:2",
+        SERVERS_NOOP,
+        "admin_server_manage:3",
+        "admin_servers_off:0",
+        "admin_back",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("page", "ids", "span", "prev", "next_"),
+    [
+        (-1, range(1, 11), "1-10", SERVERS_NOOP, "admin_servers_off:1"),
+        (1, range(11, 21), "11-20", "admin_servers_off:0", "admin_servers_off:2"),
+        (9, range(21, 24), "21-23", "admin_servers_off:1", SERVERS_NOOP),
+    ],
+)
+def test_disabled_servers_are_paginated_in_groups_of_ten(page, ids, span, prev, next_):
+    active = _server(id=24, name="Testland", node_role="exit")
+    disabled = [_server(id=i, is_active=False) for i in range(1, 24)]
+    kb = server_list_keyboard([active, *disabled], disabled_page=page)
+    assert _texts(kb)[:-5] == [f"Testland №{i}" for i in ids]
+    assert _callbacks(kb)[:-5] == [f"admin_server_manage:{i}" for i in ids]
+    pager = kb.inline_keyboard[-3]
+    assert [b.text for b in pager] == ["<", span, ">"]
+    assert [b.callback_data for b in pager] == [prev, SERVERS_NOOP, next_]
+    assert _callbacks(kb)[-2:] == ["admin_servers", "admin_back"]
+
+
+def test_empty_disabled_page_only_has_navigation():
+    kb = server_list_keyboard([_server(node_role="entry")], disabled_page=10)
+    assert _texts(kb) == ["<", "0-0", ">", "К активным локациям", "Назад в админку"]
+    assert _callbacks(kb)[:3] == [SERVERS_NOOP] * 3
+
+
+async def test_disabled_pager_callback_keeps_admin_check(monkeypatch):
+    monkeypatch.setattr(servers, "is_admin", lambda _: False)
+    call = SimpleNamespace(from_user=SimpleNamespace(id=1), answer=AsyncMock(), data="admin_servers_off:2")
+    state = SimpleNamespace(clear=AsyncMock())
+    await servers.cq_admin_servers_disabled(call, state)
+    state.clear.assert_not_awaited()
+    call.answer.assert_awaited_once_with("Доступ запрещён", show_alert=True)

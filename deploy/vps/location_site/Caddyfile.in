@@ -1,0 +1,30 @@
+{
+	admin off
+	auto_https disable_redirects
+	servers 127.0.0.1:@PORT@ {
+		protocols h1 h2
+	}
+}
+
+http://@HOST@ {
+	bind @IP@
+	redir https://@HOST@{uri} 308
+}
+
+https://@HOST@:@PORT@ {
+	bind 127.0.0.1
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_tlsalpn_challenge
+		}
+	}
+	root * /etc/@INSTANCE@/site
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	file_server
+}

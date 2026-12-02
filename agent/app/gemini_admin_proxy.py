@@ -1,11 +1,11 @@
 """Admin-only Gemini HTTPS proxy. Secrets stay node-local, never in snapshots."""
 
-import copy
 import json
 import re
 from pathlib import Path
 
 from .gemini_policy import DOMAINS
+from .xray_config import copy_routing_config
 
 SECRET_PATH = Path("/data/node-control/gemini-admin-proxy.json")
 USERS_PATH = Path("/data/node-control/gemini-admin-users.json")
@@ -72,7 +72,7 @@ def apply(config: dict, users: list[str], port: int | None = None) -> bool:
         and not any(r.get("ruleTag") == TAG for r in config.get("routing", {}).get("rules", []))
     ):
         return False
-    candidate = copy.deepcopy(config)
+    candidate = copy_routing_config(config)
     rules = candidate.setdefault("routing", {}).setdefault("rules", [])
     rules[:] = [r for r in rules if r.get("ruleTag") != TAG]
     outs = candidate.setdefault("outbounds", [])

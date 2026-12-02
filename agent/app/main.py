@@ -27,7 +27,6 @@ from .xray import (
     build_subscription_query,
     config_lock,
     find_vless_inbound,
-    get_online_count,
     get_online_emails,
     get_xray_config,
     list_vless_inbounds,
@@ -132,7 +131,9 @@ async def conn_limit(req: ConnLimitRequest):
 
 @app.get("/online", dependencies=[Depends(verify_token)])
 async def online():
-    return {"online": await get_online_count()}
+    online_emails_set = set(await get_online_emails())
+    online_emails_set.update(await hysteria.online())
+    return {"online": len(online_emails_set)}
 
 
 @app.get("/online-emails", dependencies=[Depends(verify_token)])

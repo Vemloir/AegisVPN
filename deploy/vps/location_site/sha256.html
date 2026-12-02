@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Verify an archive copy — Linux and Network Notes</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><nav><a href="/">Back to notes</a></nav><h1>Verify an archive copy</h1>
+<p>Generate a checksum beside the original archive. Transfer both files, keep their filenames and run the verification from the destination directory.</p>
+<pre><code>sha256sum archive.tar &gt; archive.tar.sha256
+sha256sum -c archive.tar.sha256</code></pre>
+<p>A matching checksum confirms that the archive has the expected bytes. It does not identify who made it; a signature or a checksum from a trusted source is needed for that.</p>
+<p>For backups, run a trial restore periodically. A readable archive can still omit files required to recover the system.</p>
+</main></body></html>
