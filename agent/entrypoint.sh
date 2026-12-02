@@ -824,13 +824,14 @@ if not entry_mode:
     apply_policy(config, load_policy())
     from app.gemini_admin_proxy import apply as apply_admin_proxy, load_selection
     apply_admin_proxy(config, *load_selection())
-    from app.personal_ai import apply as apply_personal_ai, load_profile as load_personal_ai_profile
-    apply_personal_ai(config, load_personal_ai_profile())
 else:
     # Keep the entry fail-closed. Legacy node-wide direct/WARP/Gemini rules
     # must not be inserted ahead of its managed route or its deny marker.
     ensure_private_blocked(config)
     ensure_conn_limit_reachable(config)
+
+from app.personal_ai import apply as apply_personal_ai, load_profile as load_personal_ai_profile
+apply_personal_ai(config, load_personal_ai_profile())
 
 config_directory = os.path.dirname(config_path) or "."
 descriptor, temporary_path = tempfile.mkstemp(prefix=".config-", dir=config_directory)

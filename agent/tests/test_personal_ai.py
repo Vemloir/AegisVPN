@@ -51,7 +51,16 @@ def test_only_the_pinned_subscription_and_ai_hosts(baseline, monkeypatch):
     assert udp["port"] == tcp["port"] == "443"
     assert tcp["inboundTag"] == ["client-cdn", "client-xhttp"]
     rx = re.compile(tcp["user"][0].removeprefix("regexp:"))
-    assert all(rx.fullmatch(s) for s in ("user_12_sub_36", "user_12_sub_36_dev_10", "user_12_sub_36_dev_43_cdn"))
+    assert all(
+        rx.fullmatch(s)
+        for s in (
+            "user_12_sub_36",
+            "user_12_sub_36_dev_10",
+            "user_12_sub_36_dev_43_cdn",
+            "route_8_user_12_sub_36",
+            "route_10_user_12_sub_36_dev_10",
+        )
+    )
     assert not any(
         rx.search(s)
         for s in (
@@ -60,16 +69,18 @@ def test_only_the_pinned_subscription_and_ai_hosts(baseline, monkeypatch):
             "user_12_sub_35_dev_10",
             "user_12_sub_36_other",
             "user_45_sub_36",
+            "route_0_user_12_sub_36",
+            "cascade_route_10_entry_35",
         )
     )
     assert {
         "domain:chatgpt.com",
         "domain:claude.ai",
         "domain:anthropic.com",
-        "full:aistudio.google.com",
         "domain:grok.com",
         "domain:meta.ai",
     } <= set(tcp["domain"])
+    assert not any("gemini" in d or "aistudio" in d or "generativelanguage" in d for d in tcp["domain"])
     assert not {"domain:google.com", "domain:x.com", "domain:facebook.com"} & set(tcp["domain"])
     out = config["outbounds"][-1]
     assert out["protocol"] == "socks"
@@ -102,6 +113,53 @@ def test_catalog_update_only_changes_owned_domains(baseline):
 def test_rejects_bad_secrets(raw):
     with pytest.raises(ValueError, match="valid SOCKS5"):
         personal_ai.from_url(raw, 12, 36)
+
+
+def test_cascade_entry_with_dialer_proxy_and_exit_without_gemini_rule():
+    entry_config = {
+        "inbounds": [
+            {"tag": "vless-in-notes", "protocol": "vless"},
+            {"tag": "vless-in-notes-shared", "protocol": "vless"},
+            {"tag": "api", "protocol": "dokodemo-door"},
+        ],
+        "outbounds": [
+            {"tag": "block", "protocol": "blackhole"},
+            {"tag": "direct", "protocol": "freedom"},
+            {"tag": "cascade-10-exit-0", "protocol": "vless"},
+        ],
+        "routing": {
+            "rules": [
+                {"type": "field", "inboundTag": ["api"], "outboundTag": "api"},
+                {"type": "field", "ip": ["geoip:private"], "outboundTag": "block"},
+                {"type": "field", "domain": ["geosite:private"], "outboundTag": "block"},
+                {"type": "field", "domain": ["full:lb.aegisvpn.org"], "port": "80", "outboundTag": "lb-probe"},
+                {"type": "field", "inboundTag": ["vless-in-notes"], "outboundTag": "cascade-10-exit-0"},
+                {
+                    "type": "field",
+                    "inboundTag": ["vless-in-notes", "vless-in-notes-shared"],
+                    "outboundTag": "block",
+                    "ruleTag": "cascade-entry-default-deny",
+                },
+            ]
+        },
+    }
+    profile = {
+        **personal_ai.from_url("socks5://test:pass@1.1.1.1:10001", 1, 38),
+        "dialer_proxy": "cascade-10-exit-0",
+    }
+    assert personal_ai.apply(entry_config, profile)
+    assert not personal_ai.apply(entry_config, profile)
+    rules = entry_config["routing"]["rules"]
+    udp, tcp = [r for r in rules if r.get("ruleTag") == personal_ai.TAG]
+    assert rules.index(udp) == 4
+    assert rules.index(tcp) == 5
+    assert rules.index(tcp) < next(i for i, r in enumerate(rules) if r.get("outboundTag") == "cascade-10-exit-0")
+    out = next(o for o in entry_config["outbounds"] if o.get("tag") == personal_ai.TAG)
+    assert out["streamSettings"] == {"sockopt": {"dialerProxy": "cascade-10-exit-0"}}
+    assert entry_config["outbounds"][0]["tag"] == "block"
+
+    with pytest.raises(ValueError, match="Unknown dialer_proxy"):
+        personal_ai.apply(copy.deepcopy(entry_config), {**profile, "dialer_proxy": "missing-exit"})
 
 
 def test_xray_only_reloads_child_without_exiting_namespace(tmp_path):

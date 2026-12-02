@@ -7,11 +7,10 @@ import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .gemini_policy import DOMAINS as GEMINI_DOMAINS
-
 PROFILE = Path("/data/node-control/personal-ai.json")
 TAG = "personal-ai-isp"
 # Match product hosts, not shared identity/social networks wholesale.
+# Gemini is intentionally excluded so each node's Gemini policy (WARP/DNS/Decodo) stays in charge.
 DOMAINS = (
     "domain:chatgpt.com",
     "domain:oaistatic.com",
@@ -26,7 +25,6 @@ DOMAINS = (
     "full:grok.x.ai",
     "full:api.x.ai",
     "domain:meta.ai",
-    *("full:" + d.removeprefix("domain:") for d in GEMINI_DOMAINS if d.startswith("domain:")),
 )
 
 
@@ -51,9 +49,15 @@ def validate(profile: dict) -> dict:
             for s in (username, password)
         ):
             raise ValueError
+        dialer_proxy = profile.get("dialer_proxy")
+        if dialer_proxy is not None and (
+            not isinstance(dialer_proxy, str)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", dialer_proxy)
+        ):
+            raise ValueError
     except (KeyError, TypeError, ValueError):
         raise ValueError("Invalid node-local personal AI profile") from None
-    return {
+    validated = {
         "user_id": user,
         "subscription_id": subscription,
         "address": address,
@@ -61,6 +65,9 @@ def validate(profile: dict) -> dict:
         "username": username,
         "password": password,
     }
+    if dialer_proxy is not None:
+        validated["dialer_proxy"] = dialer_proxy
+    return validated
 
 
 def from_url(url: str, user: int, subscription: int) -> dict:
@@ -98,6 +105,45 @@ def load_profile() -> dict | None:
         raise ValueError("Cannot read node-local personal AI profile") from None
 
 
+def _insertion_index(rules: list[dict]) -> int:
+    """Insert after management/private-network guards, ahead of Gemini and cascade rules."""
+    guard_end = 0
+    for i, r in enumerate(rules):
+        inbound_tags = r.get("inboundTag") or []
+        ips = r.get("ip") or []
+        domains = r.get("domain") or []
+        if (
+            inbound_tags == ["api"]
+            or inbound_tags == ["reality-split"]
+            or "geoip:private" in ips
+            or "geosite:private" in domains
+            or "full:lb.aegisvpn.org" in domains
+            or r.get("ruleTag") == "conn-limit"
+        ):
+            guard_end = i + 1
+    if guard_end == 0 or not any(
+        "geoip:private" in (r.get("ip") or []) or "geosite:private" in (r.get("domain") or [])
+        for r in rules[:guard_end]
+    ):
+        raise ValueError("Expected private-network guards before personal AI rules")
+    gemini_index = next((i for i, r in enumerate(rules) if "domain:gemini.google.com" in (r.get("domain") or [])), None)
+    if gemini_index is not None and gemini_index < guard_end:
+        raise ValueError("Expected Gemini rules after private-network guards")
+    cascade_index = next(
+        (
+            i
+            for i, r in enumerate(rules)
+            if str(r.get("outboundTag", "")).startswith("cascade-")
+            or str(r.get("balancerTag", "")).startswith("cascade-")
+            or r.get("ruleTag") == "cascade-entry-default-deny"
+        ),
+        None,
+    )
+    if cascade_index is not None and cascade_index < guard_end:
+        raise ValueError("Expected cascade rules after private-network guards")
+    return guard_end
+
+
 def apply(config: dict, profile: dict | None) -> bool:
     if (
         profile is None
@@ -113,18 +159,16 @@ def apply(config: dict, profile: dict | None) -> bool:
     rules[:] = [r for r in rules if r.get("ruleTag") != TAG]
     if profile is not None:
         p = validate(profile)
-        index = next((i for i, r in enumerate(rules) if "domain:gemini.google.com" in r.get("domain", [])), None)
-        if index is None or any(
-            i >= index and ("geoip:private" in r.get("ip", []) or "geosite:private" in r.get("domain", []))
-            for i, r in enumerate(rules)
-        ):
-            raise ValueError("Expected Gemini rules after private-network guards")
+        index = _insertion_index(rules)
         inbounds = sorted(
             i["tag"] for i in candidate.get("inbounds", []) if i.get("protocol") == "vless" and i.get("tag")
         )
         if not inbounds:
             raise ValueError("No authenticated VLESS inbounds")
-        identity = f"regexp:^user_{p['user_id']}_sub_{p['subscription_id']}(?:_dev_[1-9][0-9]*)?(?:_cdn)?$"
+        identity = (
+            rf"regexp:^(?:route_[1-9][0-9]*_)?user_{p['user_id']}_sub_{p['subscription_id']}"
+            r"(?:_dev_[1-9][0-9]*)?(?:_cdn)?$"
+        )
         match = {
             "type": "field",
             "ruleTag": TAG,
@@ -141,22 +185,24 @@ def apply(config: dict, profile: dict | None) -> bool:
         # opt-in proxy must never become Xray's default (first outbound).
         if not outbounds:
             raise ValueError("Expected an existing default outbound")
-        outbounds.insert(
-            position or len(outbounds),
-            {
-                "tag": TAG,
-                "protocol": "socks",
-                "settings": {
-                    "servers": [
-                        {
-                            "address": p["address"],
-                            "port": p["port"],
-                            "users": [{"user": p["username"], "pass": p["password"]}],
-                        },
-                    ]
-                },
-            }
-        )
+        outbound: dict = {
+            "tag": TAG,
+            "protocol": "socks",
+            "settings": {
+                "servers": [
+                    {
+                        "address": p["address"],
+                        "port": p["port"],
+                        "users": [{"user": p["username"], "pass": p["password"]}],
+                    },
+                ]
+            },
+        }
+        if p.get("dialer_proxy"):
+            if not any(o.get("tag") == p["dialer_proxy"] for o in outbounds):
+                raise ValueError(f"Unknown dialer_proxy outbound: {p['dialer_proxy']}")
+            outbound["streamSettings"] = {"sockopt": {"dialerProxy": p["dialer_proxy"]}}
+        outbounds.insert(position if position else len(outbounds), outbound)
     if candidate == config:
         return False
     config.clear()
