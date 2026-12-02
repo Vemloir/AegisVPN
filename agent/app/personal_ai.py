@@ -25,6 +25,7 @@ DOMAINS = (
     "full:grok.x.ai",
     "full:api.x.ai",
     "domain:meta.ai",
+    "geosite:microsoft",
 )
 
 
