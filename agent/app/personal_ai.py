@@ -26,6 +26,9 @@ DOMAINS = (
     "full:api.x.ai",
     "domain:meta.ai",
     "geosite:microsoft",
+    "domain:stripe.com",
+    "domain:stripe.network",
+    "domain:stripecdn.com",
 )
 
 

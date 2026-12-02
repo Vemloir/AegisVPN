@@ -80,6 +80,9 @@ def test_only_the_pinned_subscription_and_ai_hosts(baseline, monkeypatch):
         "domain:grok.com",
         "domain:meta.ai",
         "geosite:microsoft",
+        "domain:stripe.com",
+        "domain:stripe.network",
+        "domain:stripecdn.com",
     } <= set(tcp["domain"])
     assert not any("gemini" in d or "aistudio" in d or "generativelanguage" in d for d in tcp["domain"])
     assert not {"domain:google.com", "domain:x.com", "domain:facebook.com"} & set(tcp["domain"])
