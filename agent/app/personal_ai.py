@@ -214,6 +214,19 @@ def apply(config: dict, profile: dict | None) -> bool:
         else:
             insert_at = len(outbounds)
         outbounds.insert(insert_at, outbound)
+        # QUIC sniffing is required so our UDP/443 block rule matches HTTP/3
+        # connections (e.g. Cloudflare/Claude) sent by IP and forces fallback to
+        # TCP/443 through the ISP proxy instead of bypassing it over QUIC.
+        inbounds_cfg = candidate.get("inbounds", [])
+        for inbound in inbounds_cfg:
+            if inbound.get("protocol") != "vless":
+                continue
+            sniffing = inbound.get("sniffing") or {}
+            overrides = sniffing.get("destOverride", [])
+            if "tls" in overrides and not sniffing.get("routeOnly"):
+                normalized = list(dict.fromkeys([*overrides, "quic"]))
+                if normalized != overrides:
+                    inbound["sniffing"] = {**sniffing, "destOverride": normalized}
     if candidate == config:
         return False
     config.clear()

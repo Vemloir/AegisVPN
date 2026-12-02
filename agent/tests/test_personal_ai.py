@@ -119,8 +119,13 @@ def test_rejects_bad_secrets(raw):
 def test_cascade_entry_with_dialer_proxy_and_exit_without_gemini_rule():
     entry_config = {
         "inbounds": [
-            {"tag": "vless-in-notes", "protocol": "vless"},
-            {"tag": "vless-in-notes-shared", "protocol": "vless"},
+            {"tag": "vless-in-notes", "protocol": "vless", "sniffing": {"enabled": True, "destOverride": ["http", "tls"]}},
+            {
+                "tag": "vless-in-notes-shared",
+                "protocol": "vless",
+                "sniffing": {"enabled": True, "destOverride": ["http", "tls"]},
+            },
+            {"tag": "reality-split", "protocol": "dokodemo-door", "sniffing": {"enabled": True, "destOverride": ["tls"], "routeOnly": True}},
             {"tag": "api", "protocol": "dokodemo-door"},
         ],
         "outbounds": [
@@ -161,6 +166,9 @@ def test_cascade_entry_with_dialer_proxy_and_exit_without_gemini_rule():
     assert entry_config["outbounds"].index(out) < next(
         i for i, o in enumerate(entry_config["outbounds"]) if o.get("tag") == "cascade-10-exit-0"
     )
+    assert entry_config["inbounds"][0]["sniffing"]["destOverride"] == ["http", "tls", "quic"]
+    assert entry_config["inbounds"][1]["sniffing"]["destOverride"] == ["http", "tls", "quic"]
+    assert entry_config["inbounds"][2]["sniffing"]["destOverride"] == ["tls"]
 
     from app import cascade
     from app.control_models import DesiredCascadeExit, DesiredCascadeRoute
