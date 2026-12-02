@@ -157,6 +157,37 @@ def test_cascade_entry_with_dialer_proxy_and_exit_without_gemini_rule():
     out = next(o for o in entry_config["outbounds"] if o.get("tag") == personal_ai.TAG)
     assert out["streamSettings"] == {"sockopt": {"dialerProxy": "cascade-10-exit-0"}}
     assert entry_config["outbounds"][0]["tag"] == "block"
+    assert entry_config["outbounds"].index(out) < next(
+        i for i, o in enumerate(entry_config["outbounds"]) if o.get("tag") == "cascade-10-exit-0"
+    )
+
+    from app import cascade
+    from app.control_models import DesiredCascadeExit, DesiredCascadeRoute
+
+    route = DesiredCascadeRoute(
+        kind="cascade_route",
+        route_id=10,
+        revision=1,
+        config_digest="a" * 64,
+        label="Germany",
+        inbound_tags=["vless-in-notes"],
+        exits=[
+            DesiredCascadeExit(
+                position=0,
+                host="203.0.113.10",
+                port=443,
+                uuid="10000000-0000-4000-8000-000000000010",
+                public_key="pk",
+                short_id="sid",
+                server_name="de.example.test",
+                xhttp_path="/",
+            )
+        ],
+    )
+    cascade.apply_cascade_routes(entry_config, [route])
+    # Once cascade routes are applied, reapplying either overlay must be a no-op.
+    assert not personal_ai.apply(entry_config, profile)
+    assert not cascade.apply_cascade_routes(entry_config, [route])
 
     with pytest.raises(ValueError, match="Unknown dialer_proxy"):
         personal_ai.apply(copy.deepcopy(entry_config), {**profile, "dialer_proxy": "missing-exit"})

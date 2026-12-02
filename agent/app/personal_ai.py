@@ -202,7 +202,17 @@ def apply(config: dict, profile: dict | None) -> bool:
             if not any(o.get("tag") == p["dialer_proxy"] for o in outbounds):
                 raise ValueError(f"Unknown dialer_proxy outbound: {p['dialer_proxy']}")
             outbound["streamSettings"] = {"sockopt": {"dialerProxy": p["dialer_proxy"]}}
-        outbounds.insert(position if position else len(outbounds), outbound)
+        first_cascade_out = next(
+            (i for i, o in enumerate(outbounds) if str(o.get("tag", "")).startswith("cascade-")),
+            None,
+        )
+        if position is not None and position > 0 and (first_cascade_out is None or position <= first_cascade_out):
+            insert_at = position
+        elif first_cascade_out is not None and first_cascade_out > 0:
+            insert_at = first_cascade_out
+        else:
+            insert_at = len(outbounds)
+        outbounds.insert(insert_at, outbound)
     if candidate == config:
         return False
     config.clear()
