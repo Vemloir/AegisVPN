@@ -428,6 +428,13 @@ async def test_shared_entry_alias_is_owner_bound_and_never_replaces_stockholm(mo
         madrid.transport_policy = {**madrid.transport_policy, "fixed_exit_paths_v1": {**receipt, "exit_id": us_exit}}
         await s.flush()
         assert not any(i.get("route_id") == madrid.id for i in await build_desired_items(s, entry_id))
+        # Primary shared route (without additional_shared_exit) also supports fixed_exit_paths_v1.
+        ny_direct = next(i["exits"][0] for i in await build_desired_items(s, entry_id) if i.get("route_id") == ny.id and i["kind"] == "cascade_route")
+        ny.transport_policy = {**ny.transport_policy, "fixed_exit_paths_v1": {"manifest_sha256": "2" * 64, "exit_id": us_exit}}
+        await s.flush()
+        assert next(i["exits"][0] for i in await build_desired_items(s, entry_id) if i.get("route_id") == ny.id and i["kind"] == "cascade_route") == {
+            **ny_direct, "host": "127.0.0.1", "port": 38000 + ny.id,
+        }
         await nested.rollback()
         await s.refresh(entry)
         entry.applied_digest = "0" * 64

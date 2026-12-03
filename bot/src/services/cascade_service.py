@@ -259,7 +259,7 @@ def _fixed_path_socket(route: CascadeRoute, exits: list[tuple[CascadeRouteExit, 
             or not isinstance(receipt["manifest_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", receipt["manifest_sha256"])
             or not 1 <= route.id <= 999 or not is_shared_entry_route(route)
-            or policy.get("additional_shared_exit") is not True or "transit" in policy
+            or "transit" in policy
             or not _shared_exit_address(route, exits) or type(receipt["exit_id"]) is not int
             or receipt["exit_id"] != exits[0][1].id):
         return None
