@@ -153,6 +153,14 @@ def _outbound(route: DesiredCascadeRoute, index: int) -> dict:
             "xhttpSettings": {
                 "path": exit_node.xhttp_path or "/",
                 "mode": "packet-up",
+                "xmux": {
+                    "maxConcurrency": "16-32",
+                    "maxConnections": 0,
+                    "cMaxReuseTimes": 0,
+                    "hMaxRequestTimes": "500-1000",
+                    "hMaxReusableSecs": "1800-3600",
+                    "hKeepAlivePeriod": 30,
+                },
             },
         },
     }

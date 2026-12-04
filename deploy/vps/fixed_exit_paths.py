@@ -19,7 +19,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-INTERVAL, DEADLINE, MAX_AGE = 5, 3, 15
+INTERVAL, DEADLINE, MAX_AGE, FAIL_THRESHOLD = 15, 6, 90, 3
 LOG = logging.getLogger("fixed_exit_paths")
 
 
@@ -88,14 +88,22 @@ class State:
     samples: deque = field(default_factory=lambda: deque(maxlen=5))
     last: float = float("-inf")
     epoch: int = 0
+    failures: int = 0
 
     def failed(self):
         self.samples.clear()
+        self.failures = 0
         self.epoch += 1
+
+    def probe_failed(self):
+        self.failures += 1
+        if self.failures >= FAIL_THRESHOLD or len(self.samples) < 2:
+            self.failed()
 
     def ok(self, rtt, now):
         if now - self.last > MAX_AGE:
             self.samples.clear()
+        self.failures = 0
         self.samples.append(rtt)
         self.last = now
 
@@ -177,7 +185,7 @@ class Selector:
         try:
             rtt = await measure(self.cfg, path, self.tls)
         except (OSError, ValueError, EOFError, asyncio.LimitOverrunError):
-            state.failed()
+            state.probe_failed()
         else:
             if state.epoch == epoch:
                 state.ok(rtt, time.monotonic())

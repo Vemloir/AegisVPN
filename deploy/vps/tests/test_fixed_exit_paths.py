@@ -9,6 +9,8 @@ from dataclasses import replace
 import pytest
 
 from deploy.vps.fixed_exit_paths import (
+    FAIL_THRESHOLD,
+    MAX_AGE,
     Config,
     PathSpec,
     Selector,
@@ -64,9 +66,16 @@ def test_rank_loss_recovery_and_expiry():
     assert ranked(paths, states, 13)[0] == paths[2]
     states[paths[0]].ok(50, 14)
     assert ranked(paths, states, 14)[0] == paths[0]
-    assert ranked(paths, states, 30) == []
-    states[paths[2]].ok(1, 31)
-    assert ranked(paths, states, 31) == []
+    # Transient probe failures do not immediately drop a healthy path until FAIL_THRESHOLD.
+    for _ in range(FAIL_THRESHOLD - 1):
+        states[paths[0]].probe_failed()
+        assert ranked(paths, states, 14)[0] == paths[0]
+    states[paths[0]].probe_failed()
+    assert ranked(paths, states, 14)[0] == paths[2]
+    expired = 14 + MAX_AGE + 1
+    assert ranked(paths, states, expired) == []
+    states[paths[2]].ok(1, expired + 1)
+    assert ranked(paths, states, expired + 1) == []
 
 
 def test_loopback_tls_direct_failure_best_transit_recovery_and_blackhole(tmp_path):
